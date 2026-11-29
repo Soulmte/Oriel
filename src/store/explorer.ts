@@ -321,6 +321,8 @@ interface ExplorerState {
   closeUninstaller: () => void;
 
   selectOnly: (path: string) => void;
+  /** Selects a path handed over by the shell, tolerating casing differences. */
+  selectPath: (target: string) => void;
   /** Replace the selection with an explicit list (marquee drag). */
   selectPaths: (paths: string[]) => void;
   toggleSelect: (path: string) => void;
@@ -950,15 +952,18 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
       // A folder opened from Explorer (or “用 Oriel 打开”) wins over history.
       const [startup] = await takeStartupPaths();
-      const initial = startup && startup.trim() ? startup : target;
+      const startupPath = startup?.path?.trim() ?? "";
+      const initial = startupPath || target;
 
       await get().navigate(initial, { history: "replace" });
       if (!get().path) {
         await get().navigate(home, { history: "replace" });
       }
+      // A file passed by the shell (context menu) is selected in its folder.
+      if (startup?.select) get().selectPath(startup.select);
 
       // Opening a folder from Explorer always wins over the start page.
-      if (!(startup && startup.trim()) && get().startLocation === "start") {
+      if (!startupPath && get().startLocation === "start") {
         set({ route: "home" });
       }
     } catch (error) {
@@ -1513,6 +1518,15 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   selectOnly(path) {
     set({ selected: [path], anchor: path });
+  },
+
+  selectPath(target) {
+    const { entries, results, system } = get();
+    const platform = system?.platform ?? "win32";
+    const match =
+      entries.find((entry) => samePath(entry.path, target, platform)) ??
+      results?.find((entry) => samePath(entry.path, target, platform));
+    get().selectOnly(match?.path ?? target);
   },
 
   selectPaths(paths) {

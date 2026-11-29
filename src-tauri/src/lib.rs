@@ -9,7 +9,7 @@ use tauri::{Emitter, Manager, RunEvent};
 /// Shells quote `%1` and some programs append a trailing separator, which
 /// leaves a stray quote or backslash in argv (`D:\dir\"` arrives as
 /// `D:\dir\"` minus the opening quote). Clean it up before probing the disk.
-fn path_arg(raw: &str) -> Option<String> {
+fn path_arg(raw: &str) -> Option<system::StartupTarget> {
     let cleaned = raw.trim().trim_matches('"').trim();
     if cleaned.is_empty() || cleaned.starts_with('-') {
         return None;
@@ -17,23 +17,54 @@ fn path_arg(raw: &str) -> Option<String> {
 
     let path = Path::new(cleaned);
     if path.is_dir() {
-        return Some(cleaned.to_string());
+        return Some(system::StartupTarget {
+            path: cleaned.to_string(),
+            select: None,
+        });
     }
-    // A file target (path link to a document) opens the folder that holds it.
+    // A file target (path link to a document) opens the folder that holds it
+    // and selects the document itself.
     if path.is_file() {
         return path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
-            .map(|parent| parent.to_string_lossy().to_string());
+            .map(|parent| system::StartupTarget {
+                path: parent.to_string_lossy().to_string(),
+                select: Some(cleaned.to_string()),
+            });
     }
     None
 }
 
-fn startup_paths() -> Vec<String> {
+fn startup_paths() -> Vec<system::StartupTarget> {
     std::env::args()
         .skip(1)
         .filter_map(|arg| path_arg(&arg))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_arg;
+
+    #[test]
+    fn a_file_target_opens_its_folder_and_selects_the_file() {
+        let file = std::env::current_exe().unwrap();
+        let target = path_arg(&format!("\"{}\"", file.display())).unwrap();
+        assert_eq!(target.path, file.parent().unwrap().to_string_lossy());
+        assert_eq!(
+            target.select.as_deref(),
+            Some(file.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn a_folder_target_has_no_selection() {
+        let folder = std::env::temp_dir();
+        let target = path_arg(&folder.to_string_lossy()).unwrap();
+        assert_eq!(target.path, folder.to_string_lossy());
+        assert!(target.select.is_none());
+    }
 }
 
 fn elevate_helper_arg() -> Option<u32> {
@@ -115,6 +146,8 @@ pub fn run() {
             // Fix associations written by 0.1.8 (it put the empty DelegateExecute
             // on the wrong key, so folders still opened in Explorer).
             std::thread::spawn(system::repair_default_handler);
+            // Adds verbs introduced after the user enabled the context menu.
+            std::thread::spawn(system::repair_folder_handler);
 
             if prefs.tray {
                 let tray = system::build_tray(app.handle())?;

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useExplorer } from "./store/explorer";
 import { isTauri } from "./lib/window";
+import type { StartupTarget } from "./lib/system";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useClipboardSync } from "./hooks/useClipboardSync";
 import { useAppearanceEffects } from "./hooks/useAppearanceEffects";
@@ -38,15 +39,20 @@ function ExplorerShell() {
   }, [init]);
 
   // A second launch (desktop shortcut, folder handler) focuses the running
-  // window in Rust; this event carries the folder that was passed in.
+  // window in Rust; this event carries the folder that was passed in, plus the
+  // file to select when the caller opened a document.
   useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const stop = await listen<string>("oriel:open-path", (event) => {
-        const target = event.payload?.trim();
-        if (target) void useExplorer.getState().navigate(target);
+      const stop = await listen<StartupTarget>("oriel:open-path", (event) => {
+        const target = event.payload;
+        if (!target?.path?.trim()) return;
+        const state = useExplorer.getState();
+        void state.navigate(target.path).then(() => {
+          if (target.select) state.selectPath(target.select);
+        });
       });
       if (cancelled) stop();
       else unlisten = stop;

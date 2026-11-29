@@ -26,9 +26,18 @@ pub struct TrayHandle(pub Mutex<Option<TrayIcon>>);
 /// front end through `set_close_behavior`, read by the close handler.
 pub struct CloseBehavior(pub AtomicBool);
 
+/// One target the shell asked Oriel to open: a folder, plus the file to select
+/// when the caller passed a document path (context menu → “打开方式”).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupTarget {
+    pub path: String,
+    pub select: Option<String>,
+}
+
 /// Paths passed on the command line (`Oriel.exe "C:\\Users"`), consumed by the
 /// front end once the service is up so a folder double-click lands in Oriel.
-pub struct StartupPaths(pub Mutex<Vec<String>>);
+pub struct StartupPaths(pub Mutex<Vec<StartupTarget>>);
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Oriel";
@@ -461,7 +470,7 @@ pub fn restart_service(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn take_startup_paths(state: State<'_, StartupPaths>) -> Vec<String> {
+pub fn take_startup_paths(state: State<'_, StartupPaths>) -> Vec<StartupTarget> {
     state
         .0
         .lock()
@@ -471,6 +480,19 @@ pub fn take_startup_paths(state: State<'_, StartupPaths>) -> Vec<String> {
 
 /// Downloads finish in `%TEMP%\oriel-updates`; only an installer from there may
 /// be launched, so a compromised update feed cannot run arbitrary binaries.
+/// Quiet installer command: `/S` for NSIS, `/passive` for MSI. NSIS reopens the
+/// app from its POSTINSTALL hook (`nsis-hooks.nsh`); MSI cannot, so cmd waits
+/// for it and starts the app afterwards.
+fn install_command_line(ext: &str, installer: &str, exe: &str) -> Option<String> {
+    match ext {
+        "exe" => Some(format!("start \"\" /wait \"{installer}\" /S")),
+        "msi" => Some(format!(
+            "start \"\" /wait msiexec /i \"{installer}\" /passive & start \"\" \"{exe}\""
+        )),
+        _ => None,
+    }
+}
+
 #[tauri::command]
 pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     let installer = plain(PathBuf::from(path));
@@ -492,24 +514,18 @@ pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     let target = canonical.to_string_lossy().to_string();
-    // Silent installs: the user already said yes in the update card, so the
-    // installer should not walk them through uninstall/install pages again.
-    let mut command = match ext.as_str() {
-        "exe" => {
-            let mut command = Command::new(&target);
-            command.arg("/S");
-            command
-        }
-        "msi" => {
-            let mut command = Command::new("msiexec");
-            command.args(["/i", &target, "/passive"]);
-            command
-        }
-        _ => return Err("不支持的安装包类型".into()),
+    let installed = std::env::current_exe().map_err(|error| error.to_string())?;
+    let installed = installed.to_string_lossy().to_string();
+    // The app has to exit before the installer can replace its exe. A detached
+    // cmd waits for the installer to finish and then relaunches the new build,
+    // so the update lands with the window back on screen.
+    let Some(line) = install_command_line(&ext, &target, &installed) else {
+        return Err("不支持的安装包类型".into());
     };
+    let mut command = Command::new("cmd");
+    command.args(["/C", &line]);
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
     }
     command
@@ -540,12 +556,22 @@ pub fn tray_present(state: &State<'_, TrayHandle>) -> bool {
 pub fn set_folder_handler(enabled: bool) -> Result<bool, String> {
     let exe = current_exe_quoted();
     let targets = [
-        (r"HKCU\Software\Classes\Directory\shell\Oriel", "%1"),
-        (r"HKCU\Software\Classes\Directory\Background\shell\Oriel", "%V"),
-        (r"HKCU\Software\Classes\Drive\shell\Oriel", "%1"),
+        (r"HKCU\Software\Classes\Directory\shell\Oriel", "%1", "用 Oriel 打开"),
+        (
+            r"HKCU\Software\Classes\Directory\Background\shell\Oriel",
+            "%V",
+            "用 Oriel 打开",
+        ),
+        (r"HKCU\Software\Classes\Drive\shell\Oriel", "%1", "用 Oriel 打开"),
+        // Files open their folder with the file selected (see `path_arg`).
+        (
+            r"HKCU\Software\Classes\*\shell\Oriel",
+            "%1",
+            "用 Oriel 打开所在文件夹",
+        ),
     ];
 
-    for (key, argument) in targets {
+    for (key, argument, label) in targets {
         if enabled {
             let _ = reg(&[
                 "add",
@@ -554,7 +580,7 @@ pub fn set_folder_handler(enabled: bool) -> Result<bool, String> {
                 "/t",
                 "REG_SZ",
                 "/d",
-                "用 Oriel 打开",
+                label,
                 "/f",
             ])
             .status();
@@ -678,6 +704,15 @@ fn default_handler_installed() -> bool {
     registry_default_value(DIRECTORY_OPEN_KEY)
         .map(|value| value.to_lowercase().contains(&name))
         .unwrap_or(false)
+}
+
+/// Re-applies the folder/file context menu entries when they are already
+/// registered. This is how an update adds new verbs (`*` for files here) and
+/// repairs a stale exe path without asking the user to toggle the switch again.
+pub fn repair_folder_handler() {
+    if registry_key_exists(r"HKCU\Software\Classes\Directory\shell\Oriel") {
+        let _ = set_folder_handler(true);
+    }
 }
 
 /// Re-applies the folder association when it is already ours. Older builds put
@@ -877,5 +912,26 @@ mod tests {
         assert_eq!(read, value);
 
         let _ = reg(&["delete", key, "/f"]).status();
+    }
+
+    /// The NSIS hook relaunches the app, so the exe line must only install;
+    /// the MSI line has to start it itself, with both paths still quoted.
+    #[test]
+    fn install_line_quotes_both_paths() {
+        let line = install_command_line(
+            "exe",
+            r"C:\Users\lq\AppData\Local\Temp\oriel-updates\setup.exe",
+            r"D:\software\Oriel\oriel.exe",
+        )
+        .unwrap();
+        assert_eq!(
+            line,
+            "start \"\" /wait \"C:\\Users\\lq\\AppData\\Local\\Temp\\oriel-updates\\setup.exe\" /S"
+        );
+
+        let msi = install_command_line("msi", r"C:\t\a.msi", r"C:\a b\oriel.exe").unwrap();
+        assert!(msi.contains("msiexec /i \"C:\\t\\a.msi\" /passive"));
+        assert!(msi.ends_with("& start \"\" \"C:\\a b\\oriel.exe\""));
+        assert!(install_command_line("zip", "a", "b").is_none());
     }
 }

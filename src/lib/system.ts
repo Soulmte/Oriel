@@ -92,11 +92,17 @@ export async function relaunchElevated(): Promise<void> {
   await invoke("relaunch_elevated");
 }
 
+/** A folder the shell asked us to open, plus a file to select inside it. */
+export interface StartupTarget {
+  path: string;
+  select: string | null;
+}
+
 /** Folder paths passed on the command line by the shell integration. */
-export async function takeStartupPaths(): Promise<string[]> {
+export async function takeStartupPaths(): Promise<StartupTarget[]> {
   if (!isNativeShellAvailable()) return [];
   try {
-    return await invoke<string[]>("take_startup_paths");
+    return await invoke<StartupTarget[]>("take_startup_paths");
   } catch {
     return [];
   }

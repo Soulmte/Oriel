@@ -243,10 +243,11 @@ export function PreviewPanel() {
     }
   }, [layoutEpoch]);
 
-  // Extended metadata.
+  // Extended metadata. Everything below is a network read, so it only runs
+  // while the panel is visible; hiding the panel must not keep walking folders.
   useEffect(() => {
     setInfo(null);
-    if (!entryPath) return;
+    if (!open || !entryPath) return;
     let cancelled = false;
     api
       .info(entryPath)
@@ -257,13 +258,13 @@ export function PreviewPanel() {
     return () => {
       cancelled = true;
     };
-  }, [entryPath]);
+  }, [open, entryPath]);
 
   // Recursive folder size comes from the shared cache so the list view and the
   // panel never walk the same folder twice.
   useEffect(() => {
-    if (entryPath && isDirectory) requestFolderSizes([entryPath]);
-  }, [entryPath, isDirectory, requestFolderSizes]);
+    if (open && entryPath && isDirectory) requestFolderSizes([entryPath]);
+  }, [open, entryPath, isDirectory, requestFolderSizes]);
 
   // A folder's first few entries (or an archive's), so the panel shows what is
   // inside instead of just an icon. A real .zip has to be addressed through its
@@ -271,7 +272,7 @@ export function PreviewPanel() {
   useEffect(() => {
     setChildren(null);
     setChildCount(0);
-    if (!entryPath || !listable) return;
+    if (!open || !entryPath || !listable) return;
     let cancelled = false;
     api
       .list(archiveFile ? buildArchivePath(entryPath, "") : entryPath, false)
@@ -284,12 +285,12 @@ export function PreviewPanel() {
     return () => {
       cancelled = true;
     };
-  }, [entryPath, listable, archiveFile]);
+  }, [open, entryPath, listable, archiveFile]);
 
   // Text preview.
   useEffect(() => {
     setText(null);
-    if (!entryPath || skipText) {
+    if (!open || !entryPath || skipText) {
       setTextLoading(false);
       return;
     }
@@ -307,7 +308,7 @@ export function PreviewPanel() {
     return () => {
       cancelled = true;
     };
-  }, [entryPath, skipText]);
+  }, [open, entryPath, skipText]);
 
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
