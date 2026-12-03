@@ -22,10 +22,16 @@ export const CONTEXT_MENU_STORAGE_KEY = "oriel:pref-context-menu";
 
 export const DEFAULT_CONTEXT_MENU_PREFS: ContextMenuPrefs = {
   hidden: [],
-  mergeShell: true,
+  // A machine with Photoshop / Paint / Clipchamp / 7-Zip can add 20+ verbs to a
+  // single image. The built-in menu stays readable by default; the full Windows
+  // menu is still one click away through 「显示更多选项…」.
+  mergeShell: false,
   hiddenVerbs: [],
   showNativeMenu: true,
 };
+
+/** Inline shell verbs shown before the rest fold into 「更多系统操作」. */
+export const SHELL_VERB_LIMIT = 5;
 
 /**
  * Which menu an entry belongs to. The settings page follows the
@@ -71,7 +77,7 @@ export function readContextMenuPrefs(): ContextMenuPrefs {
     const parsed = JSON.parse(raw) as Partial<ContextMenuPrefs>;
     return {
       hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((item) => typeof item === "string") : [],
-      mergeShell: typeof parsed.mergeShell === "boolean" ? parsed.mergeShell : true,
+      mergeShell: typeof parsed.mergeShell === "boolean" ? parsed.mergeShell : false,
       hiddenVerbs: Array.isArray(parsed.hiddenVerbs)
         ? parsed.hiddenVerbs.filter((item) => typeof item === "string")
         : [],
@@ -99,7 +105,6 @@ export function normalizeVerbLabel(label: string): string {
 /** Verbs we already implement ourselves, so they are not listed twice. */
 export const DUPLICATED_VERBS = new Set([
   "打开",
-  "打开(O)",
   "剪切",
   "复制",
   "粘贴",
@@ -107,4 +112,15 @@ export const DUPLICATED_VERBS = new Set([
   "删除",
   "属性",
   "复制文件地址",
+  // English Windows and localized shell extensions use these spellings.
+  "Open",
+  "Cut",
+  "Copy",
+  "Paste",
+  "Rename",
+  "Delete",
+  "Properties",
+  "Copy as path",
+  "Send to",
+  "Create shortcut",
 ]);

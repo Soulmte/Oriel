@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryDto } from "@oriel/shared";
 import { clsx } from "clsx";
+import { Check } from "lucide-react";
 import { useExplorer } from "../store/explorer";
 import { useVirtualRows } from "../hooks/useVirtualRows";
 import { useMarqueeSelection } from "../hooks/useMarquee";
@@ -10,7 +11,10 @@ import { displayName, sortEntriesCached, startsWithPath } from "../lib/format";
 import { GRID_METRICS } from "../lib/appearance";
 import type { GridSize } from "../lib/appearance";
 import { dragKind, getDraggedPaths, setDragPayload } from "../lib/dnd";
+import { isTauri } from "../lib/window";
+import { useNativeDrag } from "../lib/nativeDrag";
 import { FileIcon, thumbnailFor } from "../lib/fileIcons";
+import { InlineRenameInput } from "./InlineRenameInput";
 
 const GAP_X = 8;
 const GAP_Y = 12;
@@ -46,7 +50,11 @@ function GridTile({
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
   const singleClickOpen = useExplorer((state) => state.singleClickOpen);
   const showThumbnails = useExplorer((state) => state.showThumbnails);
+  const itemCheckboxes = useExplorer((state) => state.itemCheckboxes);
+  const renaming = useExplorer((state) => state.renamingPath === entry.path);
+  const nativeDrop = useExplorer((state) => state.nativeDropPath === entry.path);
   const openOnClick = useDoubleClickOpen(() => void openEntry(entry), singleClickOpen);
+  const tauri = isTauri();
 
   const drop = useDropTarget({
     enabled: entry.kind === "directory",
@@ -58,81 +66,137 @@ function GridTile({
       void navigate(entry.path);
     },
   });
+  const nativeDrag = useNativeDrag(() => {
+    const state = useExplorer.getState();
+    const paths =
+      state.selected.includes(entry.path) && state.selected.length > 0
+        ? [...state.selected]
+        : [entry.path];
+    if (!state.selected.includes(entry.path)) state.selectOnly(entry.path);
+    return paths;
+  });
+  const active = drop.active || nativeDrop;
 
   return (
-    <button
-      type="button"
-      data-entry
-      data-entry-path={entry.path}
-      data-selected={isSelected}
-      data-drop-active={drop.active || undefined}
-      draggable
+    <div
+      className="relative"
+      data-drop-path={entry.kind === "directory" ? entry.path : undefined}
       style={{ width: metrics.itemWidth, height: metrics.itemHeight }}
-      onClick={(event) => {
-        if (event.shiftKey) selectRange(entry.path);
-        else if (event.ctrlKey || event.metaKey) toggleSelect(entry.path);
-        else selectOnly(entry.path);
-        openOnClick(entry.path, event);
-      }}
-      onDragStart={(event) => {
-        const state = useExplorer.getState();
-        const paths =
-          state.selected.includes(entry.path) && state.selected.length > 0
-            ? [...state.selected]
-            : [entry.path];
-        if (!state.selected.includes(entry.path)) state.selectOnly(entry.path);
-        setDragPayload(event, paths);
-      }}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!isSelected) selectOnly(entry.path);
-        setContextMenu({
-          x: event.clientX,
-          y: event.clientY,
-          entry,
-        });
-      }}
-      {...drop.dropProps}
-      className="group flex touch-manipulation flex-col items-center gap-1.5 rounded-lg py-1 text-center outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60"
     >
-      <span
-        style={{ width: metrics.labelWidth }}
-        className={clsx(
-          "flex flex-col items-center gap-1.5 rounded-[8px] px-1.5 pb-1.5 pt-1 transition-colors",
-          drop.active
-            ? "bg-mac-blue/25 ring-2 ring-mac-blue"
-            : isSelected
-              ? "accent-fill shadow-sm"
-              : "group-hover:bg-black/[0.05] dark:group-hover:bg-white/[0.08]",
-        )}
-      >
-        <FileIcon
-          entry={entry}
-          size={metrics.iconSize}
-          shellIcon={shellIcon}
-          selected={isSelected && !drop.active}
-          thumbnailUrl={
-            showThumbnails ? thumbnailFor(entry, metrics.iconSize * 2) : undefined
+      <button
+        type="button"
+        data-entry
+        data-entry-path={entry.path}
+        data-selected={isSelected}
+        data-drop-active={active || undefined}
+        draggable={!tauri && !renaming}
+        style={{ width: "100%", height: "100%" }}
+        onClick={(event) => {
+          if (renaming) return;
+          if (event.shiftKey) selectRange(entry.path);
+          else if (event.ctrlKey || event.metaKey) toggleSelect(entry.path);
+          else selectOnly(entry.path);
+          openOnClick(entry.path, event);
+        }}
+        onDragStart={(event) => {
+          if (renaming) {
+            event.preventDefault();
+            return;
           }
-        />
+          const state = useExplorer.getState();
+          const paths =
+            state.selected.includes(entry.path) && state.selected.length > 0
+              ? [...state.selected]
+              : [entry.path];
+          if (!state.selected.includes(entry.path)) state.selectOnly(entry.path);
+          setDragPayload(event, paths);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!isSelected) selectOnly(entry.path);
+          setContextMenu({
+            x: event.clientX,
+            y: event.clientY,
+            entry,
+          });
+        }}
+        {...nativeDrag}
+        {...(tauri ? {} : drop.dropProps)}
+        className="group flex touch-manipulation flex-col items-center gap-1.5 rounded-lg py-1 text-center outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60"
+      >
         <span
-          title={entry.name}
+          style={{ width: metrics.labelWidth }}
           className={clsx(
-            "line-clamp-2 w-full break-words text-[12px] leading-4",
-            isSelected && !drop.active ? "text-white" : "text-mac-text",
+            "flex flex-col items-center gap-1.5 rounded-[8px] px-1.5 pb-1.5 pt-1 transition-colors",
+            active
+              ? "bg-mac-blue/25 ring-2 ring-mac-blue"
+              : isSelected
+                ? "accent-fill shadow-sm"
+                : "group-hover:bg-black/[0.05] dark:group-hover:bg-white/[0.08]",
           )}
         >
-          {displayName(entry, showExtensions)}
+          <FileIcon
+            entry={entry}
+            size={metrics.iconSize}
+            shellIcon={shellIcon}
+            selected={isSelected && !active}
+            thumbnailUrl={
+              showThumbnails ? thumbnailFor(entry, metrics.iconSize * 2) : undefined
+            }
+          />
+          {renaming ? (
+            <InlineRenameInput
+              path={entry.path}
+              name={entry.name}
+              className="w-full rounded-[4px] border border-mac-blue bg-white px-1 py-0.5 text-center text-[12px] leading-4 text-black outline-none"
+            />
+          ) : (
+            <span
+              title={entry.name}
+              className={clsx(
+                "line-clamp-2 w-full break-words text-[12px] leading-4",
+                isSelected && !active ? "text-white" : "text-mac-text",
+              )}
+            >
+              {displayName(entry, showExtensions)}
+            </span>
+          )}
         </span>
-      </span>
-    </button>
+      </button>
+
+      {itemCheckboxes && (
+        <button
+          type="button"
+          role="checkbox"
+          tabIndex={-1}
+          aria-checked={isSelected}
+          aria-label={isSelected ? `取消选择 ${entry.name}` : `选择 ${entry.name}`}
+          title={isSelected ? "取消选择" : "选择"}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (event.shiftKey) selectRange(entry.path);
+            else toggleSelect(entry.path);
+          }}
+          className={clsx(
+            "absolute left-1 top-1 z-10 grid size-[15px] cursor-default place-items-center rounded-[3px] border transition-colors",
+            isSelected
+              ? "border-mac-blue bg-mac-blue text-white"
+              : "border-black/25 bg-white/90 text-transparent hover:border-mac-blue dark:border-white/40 dark:bg-black/45",
+          )}
+        >
+          <Check className="size-2.5" strokeWidth={3.5} />
+        </button>
+      )}
+    </div>
   );
 }
 
 export function FileGrid({ entries }: { entries: EntryDto[] }) {
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
+  const path = useExplorer((state) => state.path);
   const selected = useExplorer((state) => state.selected);
   const selectOnly = useExplorer((state) => state.selectOnly);
   const selectPaths = useExplorer((state) => state.selectPaths);
@@ -242,6 +306,7 @@ export function FileGrid({ entries }: { entries: EntryDto[] }) {
     <div
       ref={ref}
       onScroll={handleScroll}
+      data-drop-root={path}
       className="relative h-full overflow-y-auto"
       style={{ padding: `${PADDING_Y}px ${PADDING_X}px` }}
       onClick={(event) => {

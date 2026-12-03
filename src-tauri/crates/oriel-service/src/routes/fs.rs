@@ -46,6 +46,8 @@ pub struct EntriesBody {
 #[derive(Debug, Deserialize)]
 pub struct IconsBody {
     pub paths: Option<Vec<String>>,
+    /// Requested pixel size; the grid uses 64, the preview pane 256.
+    pub size: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,13 +227,14 @@ pub async fn sizes(Json(body): Json<SizesBody>) -> ApiResult<Json<Value>> {
 
 pub async fn icons(Json(body): Json<IconsBody>) -> ApiResult<Json<Value>> {
     let targets = body.paths.unwrap_or_default();
+    let size = body.size.unwrap_or(64).clamp(16, 256);
     let mut normalized: Vec<String> = Vec::new();
     for value in targets.into_iter().take(120) {
         if let Ok(path) = paths::normalize(&value) {
             normalized.push(path);
         }
     }
-    let map = blocking(move || oriel_core::icons::icons(&normalized)).await?;
+    let map = blocking(move || oriel_core::icons::icons(&normalized, size)).await?;
     Ok(Json(json!({ "icons": map })))
 }
 

@@ -91,6 +91,19 @@ export interface UndoAction {
   run: () => Promise<void>;
 }
 
+/** One browser tab: its own history, presentation and selection. */
+export interface TabState {
+  id: string;
+  path: string;
+  history: string[];
+  historyIndex: number;
+  view: ViewMode;
+  sortKey: SortKey;
+  sortDir: SortDirection;
+  groupKey: GroupKey;
+  selected: string[];
+}
+
 /** A short-lived floating notice. */
 export interface ToastMessage {
   id: number;
@@ -145,8 +158,23 @@ interface ExplorerState {
   history: string[];
   historyIndex: number;
 
+  /** Open file-browser tabs; the first one is created by the first navigation. */
+  tabs: TabState[];
+  activeTabId: string;
+  openTab: (path?: string) => void;
+  closeTab: (id: string) => void;
+  switchTab: (id: string) => void;
+
   selected: string[];
   anchor: string | null;
+  /** Path whose name is being edited inline, or null. */
+  renamingPath: string | null;
+  beginRename: (path: string) => void;
+  cancelRename: () => void;
+  /** Commits an inline rename; resolves false when the name is unchanged. */
+  renameTo: (path: string, name: string) => Promise<boolean>;
+  /** Type-ahead: select the next entry whose name starts with `prefix`. */
+  selectByPrefix: (prefix: string) => void;
 
   view: ViewMode;
   sortKey: SortKey;
@@ -184,6 +212,12 @@ interface ExplorerState {
   /** Ask before sending items to the recycle bin. */
   confirmDelete: boolean;
   setConfirmDelete: (value: boolean) => void;
+  /** Float a quick-action bar when something is selected. */
+  selectionBar: boolean;
+  setSelectionBar: (value: boolean) => void;
+  /** Windows-style checkboxes on every entry for touch/mouse multi-select. */
+  itemCheckboxes: boolean;
+  setItemCheckboxes: (value: boolean) => void;
   /** Real thumbnails in the grid; off falls back to file-type icons. */
   showThumbnails: boolean;
   setShowThumbnails: (value: boolean) => void;
@@ -263,6 +297,9 @@ interface ExplorerState {
   dragging: boolean;
   frozenEntries: EntryDto[] | null;
   frozenPath: string | null;
+  /** Folder highlighted by an OS drag hovering over the window. */
+  nativeDropPath: string | null;
+  setNativeDropPath: (path: string | null) => void;
   beginDrag: () => void;
   endDrag: () => void;
   dialog: DialogState;
@@ -295,7 +332,7 @@ interface ExplorerState {
   goBack: () => void;
   goForward: () => void;
   goUp: () => void;
-  reload: () => void;
+  reload: () => Promise<void>;
 
   setView: (view: ViewMode) => void;
   setSort: (key: SortKey) => void;
@@ -538,6 +575,8 @@ const PREF = {
   sidebarFavorites: "oriel:pref-sidebar-favorites",
   singleClickOpen: "oriel:pref-single-click-open",
   confirmDelete: "oriel:pref-confirm-delete",
+  selectionBar: "oriel:pref-selection-bar",
+  itemCheckboxes: "oriel:pref-item-checkboxes",
   showThumbnails: "oriel:pref-show-thumbnails",
   listColumns: "oriel:pref-list-columns",
   preview: "oriel:pref-preview",
@@ -629,6 +668,15 @@ function refreshPanesSoon(): void {
 }
 /** Monotonic token: only the newest `navigate` may commit its response. */
 let navSeq = 0;
+
+let tabSeq = 0;
+/** Guards the async tail of `switchTab` against a second switch. */
+let tabSwitchSeq = 0;
+
+function newTabId(): string {
+  tabSeq += 1;
+  return `tab-${Date.now().toString(36)}-${tabSeq}`;
+}
 
 function ordered(state: ExplorerState): EntryDto[] {
   const source =
@@ -856,8 +904,12 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   history: [],
   historyIndex: -1,
 
+  tabs: [],
+  activeTabId: "",
+
   selected: [],
   anchor: null,
+  renamingPath: null,
 
   view: readString(PREF.view, "grid", ["grid", "list"]),
   sortKey: readString(PREF.sortKey, "name", ["name", "date", "size", "kind"]),
@@ -871,6 +923,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   sidebarFavorites: readBoolean(PREF.sidebarFavorites, true),
   singleClickOpen: readBoolean(PREF.singleClickOpen, false),
   confirmDelete: readBoolean(PREF.confirmDelete, true),
+  selectionBar: readBoolean(PREF.selectionBar, true),
+  itemCheckboxes: readBoolean(PREF.itemCheckboxes, false),
   showThumbnails: readBoolean(PREF.showThumbnails, true),
   listColumns: readListColumns(),
   previewOpen: readBoolean(PREF.preview, true),
@@ -892,6 +946,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   dragging: false,
   frozenEntries: null,
   frozenPath: null,
+  nativeDropPath: null,
   tasks: {},
   activeTaskId: null,
   taskSpeeds: {},
@@ -1032,6 +1087,43 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
         // Restore how this folder was left: view mode, sorting, grouping, scroll.
         const saved = folderViewFor(response.path);
+        const view = saved?.view ?? state.view;
+        const sortKey = saved?.sortKey ?? state.sortKey;
+        const sortDir = saved?.sortDir ?? state.sortDir;
+        const groupKey = saved?.groupKey ?? state.groupKey;
+
+        // Keep the tab strip in step: adopt the active tab, or create the first
+        // one when the window started on the home page and never navigated.
+        const currentTab = state.tabs.find((tab) => tab.id === state.activeTabId);
+        const tabs: TabState[] =
+          state.tabs.length === 0
+            ? [
+                {
+                  id: newTabId(),
+                  path: response.path,
+                  history,
+                  historyIndex,
+                  view,
+                  sortKey,
+                  sortDir,
+                  groupKey,
+                  selected: [],
+                },
+              ]
+            : state.tabs.map((tab) =>
+                tab.id === currentTab?.id
+                  ? {
+                      ...tab,
+                      path: response.path,
+                      history,
+                      historyIndex,
+                      view,
+                      sortKey,
+                      sortDir,
+                      groupKey,
+                    }
+                  : tab,
+              );
 
         return {
           route: "files",
@@ -1041,14 +1133,17 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
           loading: false,
           selected: [],
           anchor: null,
+          renamingPath: null,
           paneActivePath: response.path,
           recentFolders,
           history,
           historyIndex,
-          view: saved?.view ?? state.view,
-          sortKey: saved?.sortKey ?? state.sortKey,
-          sortDir: saved?.sortDir ?? state.sortDir,
-          groupKey: saved?.groupKey ?? state.groupKey,
+          tabs,
+          activeTabId: currentTab?.id ?? tabs[0].id,
+          view,
+          sortKey,
+          sortDir,
+          groupKey,
           pendingScrollTop: saved?.scrollTop ?? null,
         };
       });
@@ -1079,6 +1174,117 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       return;
     }
     void get().navigate(target);
+  },
+
+  openTab(path) {
+    const state = get();
+    const target = path ?? state.path;
+    if (!target) return;
+
+    // Snapshot the current tab before moving the shared navigation state.
+    const tabs = state.tabs.map((tab) =>
+      tab.id === state.activeTabId
+        ? {
+            ...tab,
+            history: state.history,
+            historyIndex: state.historyIndex,
+            view: state.view,
+            sortKey: state.sortKey,
+            sortDir: state.sortDir,
+            groupKey: state.groupKey,
+            selected: state.selected,
+          }
+        : tab,
+    );
+    const tab: TabState = {
+      id: newTabId(),
+      path: target,
+      history: [target],
+      historyIndex: 0,
+      view: state.view,
+      sortKey: state.sortKey,
+      sortDir: state.sortDir,
+      groupKey: state.groupKey,
+      selected: [],
+    };
+    set({
+      tabs: [...tabs, tab],
+      activeTabId: tab.id,
+      history: [target],
+      historyIndex: 0,
+    });
+    void get().navigate(target, { history: "none" });
+  },
+
+  closeTab(id) {
+    const state = get();
+    const index = state.tabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+
+    // Closing the last tab leaves the file browser and returns to the start
+    // page; the next navigation opens a fresh tab.
+    if (state.tabs.length <= 1) {
+      set({ tabs: [], activeTabId: "" });
+      get().openHome();
+      return;
+    }
+
+    const remaining = state.tabs.filter((tab) => tab.id !== id);
+    set({ tabs: remaining });
+    if (id !== state.activeTabId) return;
+
+    const next = remaining[Math.min(index, remaining.length - 1)];
+    get().switchTab(next.id);
+  },
+
+  switchTab(id) {
+    const state = get();
+    if (id === state.activeTabId) return;
+    const target = state.tabs.find((tab) => tab.id === id);
+    if (!target) return;
+
+    const tabs = state.tabs.map((tab) =>
+      tab.id === state.activeTabId
+        ? {
+            ...tab,
+            history: state.history,
+            historyIndex: state.historyIndex,
+            view: state.view,
+            sortKey: state.sortKey,
+            sortDir: state.sortDir,
+            groupKey: state.groupKey,
+            selected: state.selected,
+          }
+        : tab,
+    );
+    const history = target.history.length > 0 ? target.history : [target.path];
+    set({
+      tabs,
+      activeTabId: id,
+      history,
+      historyIndex: target.history.length > 0 ? target.historyIndex : 0,
+      view: target.view,
+      sortKey: target.sortKey,
+      sortDir: target.sortDir,
+      groupKey: target.groupKey,
+    });
+
+    const seq = (tabSwitchSeq += 1);
+    void get()
+      .navigate(target.path, { history: "none" })
+      .then(() => {
+        if (seq !== tabSwitchSeq) return;
+        // navigate() applied the folder's remembered presentation and cleared
+        // the selection; the tab's own snapshot wins.
+        set({
+          view: target.view,
+          sortKey: target.sortKey,
+          sortDir: target.sortDir,
+          groupKey: target.groupKey,
+          selected: target.selected,
+          anchor: target.selected[0] ?? null,
+        });
+      });
   },
 
   setLayout(layout) {
@@ -1126,12 +1332,14 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     if (!path) {
       initStarted = false;
       void get().init();
-      return;
+      return Promise.resolve();
     }
     // Sizes are measured lazily and cached for the session; an explicit
     // refresh has to forget them.
     set({ folderSizes: {} });
-    void get().navigate(path, { history: "none" });
+    // Callers that set a selection right after reloading (create, rename) need
+    // the navigation to finish first; `navigate` clears the selection.
+    return get().navigate(path, { history: "none" });
   },
 
   setGroup(key) {
@@ -1257,6 +1465,16 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.singleClickOpen, value);
   },
 
+  setSelectionBar(value) {
+    set({ selectionBar: value });
+    writePreference(PREF.selectionBar, value);
+  },
+
+  setItemCheckboxes(value) {
+    set({ itemCheckboxes: value });
+    writePreference(PREF.itemCheckboxes, value);
+  },
+
   setConfirmDelete(value) {
     set({ confirmDelete: value });
     writePreference(PREF.confirmDelete, value);
@@ -1284,6 +1502,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       sidebarFavorites: true,
       singleClickOpen: false,
       confirmDelete: true,
+      selectionBar: true,
+      itemCheckboxes: false,
       showThumbnails: true,
       listColumns: [...LIST_COLUMNS],
     });
@@ -1296,6 +1516,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.sidebarFavorites, true);
     writePreference(PREF.singleClickOpen, false);
     writePreference(PREF.confirmDelete, true);
+    writePreference(PREF.selectionBar, true);
+    writePreference(PREF.itemCheckboxes, false);
     writePreference(PREF.showThumbnails, true);
     writePreference(PREF.listColumns, JSON.stringify(LIST_COLUMNS));
     get().resetAppearance();
@@ -1518,6 +1740,32 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   selectOnly(path) {
     set({ selected: [path], anchor: path });
+  },
+
+  selectByPrefix(prefix) {
+    if (!prefix) return;
+    const state = get();
+    const list = ordered(state);
+    if (list.length === 0) return;
+
+    const needle = prefix.toLowerCase();
+    const matches = (entry: EntryDto) => entry.name.toLowerCase().startsWith(needle);
+
+    // Repeating the same letter walks to the next name, like Finder.
+    let start = 0;
+    if (prefix.length === 1) {
+      const active = state.selected[state.selected.length - 1];
+      const index = active ? list.findIndex((entry) => entry.path === active) : -1;
+      if (index >= 0 && matches(list[index])) start = index + 1;
+    }
+
+    for (let step = 0; step < list.length; step += 1) {
+      const entry = list[(start + step) % list.length];
+      if (matches(entry)) {
+        set({ selected: [entry.path], anchor: entry.path });
+        return;
+      }
+    }
   },
 
   selectPath(target) {
@@ -2141,7 +2389,12 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       }
 
       const alive = new Set(next.map((entry) => entry.path));
-      const selected = get().selected.filter((item) => alive.has(item));
+      // Keep the same array when nothing was removed: a fresh array with equal
+      // contents would re-render every selection consumer on each watcher tick.
+      const current = get().selected;
+      const selected = current.every((item) => alive.has(item))
+        ? current
+        : current.filter((item) => alive.has(item));
       set({ entries: next, selected, anchor: selected[0] ?? null });
       void get().loadShellIcons(next);
     } catch {
@@ -2175,7 +2428,10 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       if (!changed) return;
 
       const alive = new Set(next.map((entry) => entry.path));
-      const selected = get().selected.filter((item) => alive.has(item));
+      const current = get().selected;
+      const selected = current.every((item) => alive.has(item))
+        ? current
+        : current.filter((item) => alive.has(item));
       // Cached folder sizes go stale as soon as anything inside changes, so
       // forget the affected ones and let the visible rows measure again.
       const sizes = { ...get().folderSizes };
@@ -2274,6 +2530,48 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     }
   },
 
+  beginRename(path) {
+    set({ renamingPath: path });
+  },
+
+  cancelRename() {
+    set({ renamingPath: null });
+  },
+
+  async renameTo(path, name) {
+    const trimmed = name.trim();
+    const previous = basename(path);
+    if (!trimmed || trimmed === previous) {
+      set({ renamingPath: null });
+      return false;
+    }
+    if (isArchivePath(path)) {
+      set({ renamingPath: null });
+      get().notify("归档内容只读，请先解压到文件夹");
+      return false;
+    }
+
+    try {
+      const renamed = await api.rename(path, trimmed);
+      set({ renamingPath: null });
+      await get().reload();
+      set({ selected: [renamed.path], anchor: renamed.path });
+      get().pushUndo({
+        label: `重命名 “${previous}”`,
+        run: async () => {
+          await api.rename(renamed.path, previous);
+        },
+      });
+      get().notify("已重命名");
+      return true;
+    } catch (error) {
+      // Keep the input open so the user can fix the name after closing the
+      // error dialog.
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+      return false;
+    }
+  },
+
   async renameEntry(name) {
     const { dialog } = get();
     if (dialog?.kind !== "rename") return false;
@@ -2366,7 +2664,9 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
           handled = false;
         }
       }
-      if (!handled) await api.remove(paths, permanent);
+      if (!handled) {
+        await api.remove(paths, permanent);
+      }
       get().notify(
         permanent
           ? paths.length === 1
@@ -2376,6 +2676,43 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
             ? "已将 1 个项目移到废纸篓"
             : `已将 ${paths.length} 个项目移到废纸篓`,
       );
+
+      if (!permanent) {
+        const deleted = [...paths];
+        get().pushUndo({
+          label:
+            deleted.length === 1
+              ? `还原 “${basename(deleted[0])}”`
+              : `还原 ${deleted.length} 个项目`,
+          run: async () => {
+            // The shell (or the service) owns the recycle record; find it by the
+            // original path recorded when the item was deleted.
+            const { items } = await api.recycle();
+            const platform = get().system?.platform ?? "win32";
+            const key = (value: string) =>
+              platform === "win32" ? value.toLowerCase() : value;
+            const wanted = new Set(deleted.map(key));
+            const matches = items.filter((item) => wanted.has(key(item.originalPath)));
+            if (matches.length === 0) {
+              get().notify("这些项目已不在废纸篓中，无法撤销");
+              return;
+            }
+
+            const { restored } = await api.restoreRecycle(
+              matches.map((item) => item.id),
+            );
+            await get().reload();
+            const restoredKeys = new Set(restored.map(key));
+            const back = deleted.filter((item) => restoredKeys.has(key(item)));
+            if (back.length > 0) {
+              set({ selected: back, anchor: back[0] ?? null });
+            }
+            if (restored.length > 0) {
+              get().notify(`已还原 ${restored.length} 个项目`);
+            }
+          },
+        });
+      }
 
       if (removingCurrent) {
         const fallback =
@@ -2479,6 +2816,10 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   beginDrag() {
     if (get().dragging) return;
     set({ dragging: true, frozenEntries: get().entries, frozenPath: get().path });
+  },
+
+  setNativeDropPath(path) {
+    set({ nativeDropPath: path });
   },
 
   endDrag() {

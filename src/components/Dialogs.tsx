@@ -3,6 +3,7 @@ import { Button, Modal } from "@heroui/react";
 import { SFFolderFill } from "sf-symbols-lib/dualtone";
 import type { ConflictPolicy } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
+import type { DialogState } from "../store/explorer";
 import { basename, fileKindLabel, formatBytes, formatDate } from "../lib/format";
 import { FileIcon, FormatIcon } from "../lib/fileIcons";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -59,6 +60,20 @@ export function Dialogs() {
     ? dialog
     : null;
 
+  /**
+   * The modal keeps rendering while its close animation runs, but `dialog` is
+   * already null by then. Remember the last name dialog so the icon, heading
+   * and file kind do not snap back to the generic page/new-file look on exit.
+   */
+  const lastNamed = useRef<Extract<
+    DialogState,
+    { kind: "new-folder" } | { kind: "new-file" } | { kind: "rename" }
+  > | null>(null);
+  useEffect(() => {
+    if (nameDialog) lastNamed.current = nameDialog;
+  }, [nameDialog]);
+  const shown = nameDialog ?? lastNamed.current;
+
   useEffect(() => {
     if (!dialog) return;
     setBusy(false);
@@ -100,9 +115,11 @@ export function Dialogs() {
   const removeDialog = dialog?.kind === "confirm-remove" ? dialog : null;
   const purgeDialog = dialog?.kind === "confirm-purge" ? dialog : null;
 
-  const entry = dialog?.kind === "rename" ? dialog.entry : null;
-  const isDirectory = entry?.kind === "directory" || dialog?.kind === "new-folder";
-  const extensionLocked = dialog?.kind === "new-file";
+  const entry = shown?.kind === "rename" ? shown.entry : null;
+  const isDirectory =
+    shown?.kind === "new-folder" ||
+    (shown?.kind === "rename" && shown.entry.kind === "directory");
+  const extensionLocked = shown?.kind === "new-file";
 
   const assembled = useMemo(() => {
     const trimmedStem = stem.trim();
@@ -289,10 +306,10 @@ export function Dialogs() {
             <>
               <Modal.Header className={HEADER}>
                 <Modal.Heading className={HEADING}>
-                  {dialog?.kind === "rename"
+                  {shown?.kind === "rename"
                     ? "重命名"
-                    : dialog?.kind === "new-file"
-                      ? `新建${/^[A-Za-z]/.test(dialog.label) ? " " : ""}${dialog.label}`
+                    : shown?.kind === "new-file"
+                      ? `新建${/^[A-Za-z]/.test(shown.label) ? " " : ""}${shown.label}`
                       : "新建文件夹"}
                 </Modal.Heading>
               </Modal.Header>
@@ -324,8 +341,8 @@ export function Dialogs() {
                         ? fileKindLabel(entry)
                         : isDirectory
                           ? "文件夹"
-                          : dialog?.kind === "new-file"
-                            ? dialog.label
+                          : shown?.kind === "new-file"
+                            ? shown.label
                             : "新文件"}
                     </span>
                     {entry && entry.kind === "file" && (

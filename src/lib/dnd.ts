@@ -41,6 +41,14 @@ export function setDragPayload(event: DragEvent, paths: string[]): void {
   useExplorer.getState().beginDrag();
   event.dataTransfer.setData(DND_MIME, JSON.stringify(paths));
   event.dataTransfer.setData("text/plain", paths.join("\n"));
+  // Some apps (editors, chat clients) import files from a URI list. Explorer
+  // still needs CF_HDROP, which only a native drag can provide.
+  event.dataTransfer.setData(
+    "text/uri-list",
+    paths
+      .map((path) => `file:///${encodeURI(path.replace(/\\/g, "/"))}`)
+      .join("\r\n"),
+  );
   event.dataTransfer.effectAllowed = "copyMove";
 
   // Chromium snapshots the image synchronously; removing it on the next frame

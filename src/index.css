@@ -243,3 +243,18 @@ html[data-motion="reduced"] *::after {
   background-color: var(--color-mac-blue);
   background-image: var(--accent-gradient, none);
 }
+
+/*
+ * Word preview: docx-preview renders pages at their real size; the panel only
+ * draws the scroll canvas around them, so the document keeps its own layout.
+ */
+.docx-stage .docx-wrapper {
+  background: transparent !important;
+  padding: 0 !important;
+  display: block !important;
+}
+.docx-stage .docx-wrapper > section.docx {
+  margin: 0 auto 10px !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+  background: #fff;
+}

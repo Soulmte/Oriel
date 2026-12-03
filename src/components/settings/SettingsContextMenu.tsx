@@ -25,6 +25,7 @@ import { api } from "../../lib/api";
 import {
   BUILTIN_MENU_ITEMS,
   DUPLICATED_VERBS,
+  SHELL_VERB_LIMIT,
   normalizeVerbLabel,
 } from "../../lib/contextMenuPrefs";
 import { isNativeShellAvailable, listShellVerbs } from "../../lib/shell";
@@ -249,12 +250,24 @@ export function SettingsContextMenu() {
           if (seen.has(key)) return false;
           seen.add(key);
           return true;
-        })
-        .map((verb, index) => toItem(verb, index));
+        });
 
-      if (shellItems.length > 0) {
+      const inline = shellItems
+        .slice(0, SHELL_VERB_LIMIT)
+        .map((verb, index) => toItem(verb, index));
+      const overflow = shellItems.slice(SHELL_VERB_LIMIT);
+      if (overflow.length > 0) {
+        inline.push({
+          id: "shell-more",
+          label: `更多系统操作（${overflow.length}）`,
+          icon: MENU_ICONS["native-menu"],
+          children: overflow.map((verb, index) => toItem(verb, index + SHELL_VERB_LIMIT)),
+        });
+      }
+
+      if (inline.length > 0) {
         items.push(separator("sep-shell"));
-        items.push(...shellItems);
+        items.push(...inline);
       }
     }
 
@@ -273,7 +286,7 @@ export function SettingsContextMenu() {
         <SettingsSection title="合并">
           <SettingsRow
             title="合并系统操作"
-            detail="把系统菜单里的项目（7-Zip、发送到、扫描、网盘…）放进应用自己的右键菜单"
+            detail="默认关闭，避免图片右键被 20 多个扩展项淹没；开启后最多内联 5 项，其余收进「更多系统操作」"
           >
             <SettingsSwitch
               label="合并系统操作"

@@ -10,6 +10,7 @@ import {
 import { isArchivePath, isBrowsableArchive } from "../lib/archivePath";
 import {
   DUPLICATED_VERBS,
+  SHELL_VERB_LIMIT,
   normalizeVerbLabel,
 } from "../lib/contextMenuPrefs";
 import type { ShellVerb } from "../lib/shell";
@@ -29,6 +30,7 @@ export function ContextMenuLayer() {
 
   const openEntry = useExplorer((state) => state.openEntry);
   const openDialog = useExplorer((state) => state.openDialog);
+  const beginRename = useExplorer((state) => state.beginRename);
   const copySelection = useExplorer((state) => state.copySelection);
   const startTransfer = useExplorer((state) => state.startTransfer);
   const paste = useExplorer((state) => state.paste);
@@ -357,7 +359,7 @@ export function ContextMenuLayer() {
               label: "重命名",
               icon: <Pencil className="size-3.5" />,
               shortcut: "F2",
-              onSelect: () => openDialog({ kind: "rename", entry }),
+              onSelect: () => beginRename(entry.path),
             } as MenuItem,
           ]),
       { id: "sep-2", separator: true },
@@ -412,6 +414,7 @@ export function ContextMenuLayer() {
     undoStack,
     openDialog,
     openEntry,
+    beginRename,
     paste,
     removePaths,
     reload,
@@ -470,16 +473,34 @@ export function ContextMenuLayer() {
             };
           };
 
-          return shellVerbs
+          const candidates = shellVerbs
             .filter((verb) => !DUPLICATED_VERBS.has(normalizeVerbLabel(verb.label)))
-            .filter((verb) => !prefs.hiddenVerbs.includes(verb.label))
+            .filter((verb) => !prefs.hiddenVerbs.includes(normalizeVerbLabel(verb.label)))
             .filter((verb) => {
               const key = normalizeVerbLabel(verb.label);
               if (seen.has(key)) return false;
               seen.add(key);
               return true;
-            })
+            });
+
+          // A machine with Photoshop, Paint, Clipchamp and 7-Zip offers twenty
+          // verbs for one image. Keep the menu scannable: five inline, the rest
+          // behind a submenu instead of pushing our own actions off the screen.
+          const inline = candidates
+            .slice(0, SHELL_VERB_LIMIT)
             .map((verb, index) => toItem(verb, index, "shell"));
+          const overflow = candidates.slice(SHELL_VERB_LIMIT);
+          if (overflow.length > 0) {
+            inline.push({
+              id: "shell-more",
+              label: `更多系统操作（${overflow.length}）`,
+              icon: <MoreHorizontal className="size-3.5" />,
+              children: overflow.map((verb, index) =>
+                toItem(verb, index + SHELL_VERB_LIMIT, "shell-overflow"),
+              ),
+            });
+          }
+          return inline;
         })()
       : [];
 

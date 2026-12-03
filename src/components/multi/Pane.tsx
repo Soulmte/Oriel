@@ -44,6 +44,8 @@ import {
   startsWithPath,
 } from "../../lib/format";
 import { dragKind, getDraggedPaths, setDragPayload } from "../../lib/dnd";
+import { useNativeDrag } from "../../lib/nativeDrag";
+import { isTauri } from "../../lib/window";
 import { useDropTarget } from "../../hooks/useDropTarget";
 import { useDoubleClickOpen } from "../../hooks/useDoubleClickOpen";
 import { SHELL_ICON_EXTENSIONS, useExplorer } from "../../store/explorer";
@@ -134,6 +136,7 @@ function PaneTile({
   onDragStart,
   onDropInto,
   onHoverFolder,
+  getDragPaths,
 }: {
   entry: EntryDto;
   index: number;
@@ -153,6 +156,7 @@ function PaneTile({
     kind: "copy" | "move",
   ) => void;
   onHoverFolder: (entry: EntryDto) => void;
+  getDragPaths: (entry: EntryDto) => string[];
 }) {
   const drop = useDropTarget({
     enabled: entry.kind === "directory",
@@ -160,6 +164,10 @@ function PaneTile({
     onDrop: (paths, event) => onDropInto(entry, paths, dragKind(event)),
     onHover: () => onHoverFolder(entry),
   });
+  const tauri = isTauri();
+  const nativeDrag = useNativeDrag(() => getDragPaths(entry));
+  const nativeDrop = useExplorer((state) => state.nativeDropPath === entry.path);
+  const active = drop.active || nativeDrop;
   const openOnClick = useDoubleClickOpen(() => onOpen(entry));
 
   const label = displayName(entry, showExtensions);
@@ -177,8 +185,10 @@ function PaneTile({
       <button
         type="button"
         data-pane-index={index}
-        draggable
-        {...drop.dropProps}
+        data-drop-path={entry.kind === "directory" ? entry.path : undefined}
+        draggable={!tauri}
+        {...nativeDrag}
+        {...(tauri ? {} : drop.dropProps)}
         onClick={(event) => {
           onActivate();
           onSelect(event, entry);
@@ -190,7 +200,7 @@ function PaneTile({
         className={clsx(
           "flex h-7 w-full touch-manipulation items-center gap-2 rounded-[5px] px-2 text-left text-[12px] outline-none",
           "transition-colors focus-visible:ring-2 focus-visible:ring-mac-blue/50",
-          drop.active
+          active
             ? "bg-mac-blue/20 ring-1 ring-inset ring-mac-blue"
             : selected
               ? "bg-mac-blue text-white"
@@ -215,8 +225,10 @@ function PaneTile({
     <button
       type="button"
       data-pane-index={index}
-      draggable
-      {...drop.dropProps}
+      data-drop-path={entry.kind === "directory" ? entry.path : undefined}
+      draggable={!tauri}
+      {...nativeDrag}
+      {...(tauri ? {} : drop.dropProps)}
       onClick={(event) => {
         onActivate();
         onSelect(event, entry);
@@ -228,7 +240,7 @@ function PaneTile({
       className={clsx(
         "flex h-[88px] touch-manipulation flex-col items-center gap-1 rounded-[7px] px-1 py-1.5 text-center outline-none",
         "transition-colors focus-visible:ring-2 focus-visible:ring-mac-blue/50",
-        drop.active
+        active
           ? "bg-mac-blue/20 ring-1 ring-inset ring-mac-blue"
           : selected
             ? "bg-mac-blue"
@@ -305,6 +317,7 @@ export function Pane({
     entry?: EntryDto;
   } | null>(null);
   const [sortMenu, setSortMenu] = useState<{ x: number; y: number } | null>(null);
+  const nativeDrop = useExplorer((state) => state.nativeDropPath === listing.path);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const pathRef = useRef(initialPath);
@@ -627,6 +640,16 @@ export function Pane({
     setDragPayload(event, paths);
   };
 
+  /** Paths a native (OS) drag should carry when `entry` is grabbed. */
+  const dragPathsFor = (entry: EntryDto) => {
+    const paths =
+      listing.selected.includes(entry.path) && listing.selected.length > 0
+        ? [...listing.selected]
+        : [entry.path];
+    if (!listing.selected.includes(entry.path)) selectOnly(entry.path);
+    return paths;
+  };
+
   const hoverFolder = (entry: EntryDto) => {
     const dragging = getDraggedPaths();
     if (dragging.length === 0) return;
@@ -899,6 +922,7 @@ export function Pane({
             onDragStart={startDrag}
             onDropInto={(item, paths, kind) => transferInto(paths, item.path, kind)}
             onHoverFolder={hoverFolder}
+            getDragPaths={dragPathsFor}
           />
         ))}
       </div>
@@ -927,6 +951,7 @@ export function Pane({
             onDragStart={startDrag}
             onDropInto={(item, paths, kind) => transferInto(paths, item.path, kind)}
             onHoverFolder={hoverFolder}
+            getDragPaths={dragPathsFor}
           />
         ))}
       </div>
@@ -937,6 +962,7 @@ export function Pane({
       ref={rootRef}
       tabIndex={0}
       data-pane-root={index}
+      data-drop-root={listing.path}
       data-pane-active={active || undefined}
       onMouseDown={(event) => {
         onActivate();
@@ -1083,7 +1109,7 @@ export function Pane({
           items
         )}
 
-        {drop.active && (
+        {(drop.active || nativeDrop) && (
           <div className="pointer-events-none absolute inset-2 z-20 rounded-[10px] border-2 border-dashed border-mac-blue/70 bg-mac-blue/10" />
         )}
       </div>
@@ -1093,7 +1119,7 @@ export function Pane({
         {listing.selected.length > 0 && (
           <span className="tabular-nums">· 已选 {listing.selected.length}</span>
         )}
-        {drop.active && <span className="text-mac-blue">松开以放入</span>}
+        {(drop.active || nativeDrop) && <span className="text-mac-blue">松开以放入</span>}
         <span className="ml-auto min-w-0 truncate" title={listing.path}>
           {basename(listing.path) || listing.path || "未打开文件夹"}
         </span>

@@ -196,8 +196,11 @@ export const api = {
   preview: (path: string) =>
     request<PreviewResponse>(`/fs/preview${query({ path })}`),
 
-  icons: (paths: string[]) =>
-    post<{ icons: Record<string, string | null> }>("/fs/icons", { paths }),
+  icons: (paths: string[], size?: number) =>
+    post<{ icons: Record<string, string | null> }>("/fs/icons", {
+      paths,
+      ...(size ? { size } : {}),
+    }),
 
   search: (
     path: string,

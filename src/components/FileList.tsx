@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { EntryDto, SortKey } from "@oriel/shared";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Check } from "lucide-react";
 import { clsx } from "clsx";
 import { useExplorer } from "../store/explorer";
 import type { ListColumnKey } from "../store/explorer";
@@ -22,7 +22,10 @@ import {
 import { DENSITY_ROW_HEIGHT } from "../lib/appearance";
 import { isArchivePath } from "../lib/archivePath";
 import { dragKind, getDraggedPaths, setDragPayload } from "../lib/dnd";
+import { isTauri } from "../lib/window";
+import { useNativeDrag } from "../lib/nativeDrag";
 import { FileIcon } from "../lib/fileIcons";
+import { InlineRenameInput } from "./InlineRenameInput";
 
 const COLUMNS: Array<{
   key: "name" | "date" | "ago" | "size" | "kind";
@@ -132,7 +135,11 @@ function ListRow({
   const dropPaths = useExplorer((state) => state.dropPaths);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
   const singleClickOpen = useExplorer((state) => state.singleClickOpen);
+  const itemCheckboxes = useExplorer((state) => state.itemCheckboxes);
+  const renaming = useExplorer((state) => state.renamingPath === entry.path);
+  const nativeDrop = useExplorer((state) => state.nativeDropPath === entry.path);
   const openOnClick = useDoubleClickOpen(() => void openEntry(entry), singleClickOpen);
+  const tauri = isTauri();
 
   const drop = useDropTarget({
     enabled: entry.kind === "directory",
@@ -143,21 +150,37 @@ function ListRow({
       void navigate(entry.path);
     },
   });
+  const nativeDrag = useNativeDrag(() => {
+    const state = useExplorer.getState();
+    const paths =
+      state.selected.includes(entry.path) && state.selected.length > 0
+        ? [...state.selected]
+        : [entry.path];
+    if (!state.selected.includes(entry.path)) state.selectOnly(entry.path);
+    return paths;
+  });
+  const active = drop.active || nativeDrop;
 
   return (
     <div
       data-entry
       data-entry-path={entry.path}
       data-selected={isSelected}
-      draggable
+      data-drop-path={entry.kind === "directory" ? entry.path : undefined}
+      draggable={!tauri && !renaming}
       style={{ height: rowHeight, gridTemplateColumns: template }}
       onClick={(event) => {
+        if (renaming) return;
         if (event.shiftKey) selectRange(entry.path);
         else if (event.ctrlKey || event.metaKey) toggleSelect(entry.path);
         else selectOnly(entry.path);
         openOnClick(entry.path, event);
       }}
       onDragStart={(event) => {
+        if (renaming) {
+          event.preventDefault();
+          return;
+        }
         const state = useExplorer.getState();
         const paths =
           state.selected.includes(entry.path) && state.selected.length > 0
@@ -176,10 +199,11 @@ function ListRow({
           entry,
         });
       }}
-      {...drop.dropProps}
+      {...nativeDrag}
+      {...(tauri ? {} : drop.dropProps)}
       className={clsx(
         "grid cursor-default touch-manipulation items-center px-4 text-[12.5px]",
-        drop.active
+        active
           ? "bg-mac-blue/25 ring-1 ring-inset ring-mac-blue"
           : isSelected
             ? "accent-fill text-white"
@@ -187,21 +211,53 @@ function ListRow({
       )}
     >
       <div className="flex min-w-0 items-center gap-1.5 px-1">
+        {itemCheckboxes && (
+          <button
+            type="button"
+            role="checkbox"
+            tabIndex={-1}
+            aria-checked={isSelected}
+            aria-label={isSelected ? `取消选择 ${entry.name}` : `选择 ${entry.name}`}
+            title={isSelected ? "取消选择" : "选择"}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.shiftKey) selectRange(entry.path);
+              else toggleSelect(entry.path);
+            }}
+            className={clsx(
+              "grid size-[15px] shrink-0 place-items-center rounded-[3px] border transition-colors",
+              isSelected
+                ? "border-white/70 bg-white text-mac-blue"
+                : "border-black/25 bg-white/90 text-transparent hover:border-mac-blue dark:border-white/40 dark:bg-black/45",
+            )}
+          >
+            <Check className="size-2.5" strokeWidth={3.5} />
+          </button>
+        )}
         <FileIcon
           entry={entry}
           size={18}
           shellIcon={shellIcon}
-          selected={isSelected && !drop.active}
+          selected={isSelected && !active}
         />
-        <span className="truncate" title={entry.name}>
-          {displayName(entry, showExtensions)}
-        </span>
+        {renaming ? (
+          <InlineRenameInput
+            path={entry.path}
+            name={entry.name}
+            className="min-w-0 flex-1 rounded-[4px] border border-mac-blue bg-white px-1 py-[1px] text-[12.5px] text-black outline-none"
+          />
+        ) : (
+          <span className="truncate" title={entry.name}>
+            {displayName(entry, showExtensions)}
+          </span>
+        )}
       </div>
       {showAgo && (
         <div
           className={clsx(
             "truncate px-1 tabular-nums",
-            isSelected && !drop.active ? "text-white/80" : "text-mac-muted",
+            isSelected && !active ? "text-white/80" : "text-mac-muted",
           )}
         >
           {formatAgo(entry.mtimeMs)}
@@ -211,7 +267,7 @@ function ListRow({
         <div
           className={clsx(
             "truncate px-1",
-            isSelected && !drop.active ? "text-white/80" : "text-mac-muted",
+            isSelected && !active ? "text-white/80" : "text-mac-muted",
           )}
         >
           {formatDate(entry.mtimeMs)}
@@ -219,12 +275,12 @@ function ListRow({
       )}
       {showSize &&
         (entry.kind === "directory" ? (
-          <FolderSizeCell path={entry.path} selected={isSelected && !drop.active} />
+          <FolderSizeCell path={entry.path} selected={isSelected && !active} />
         ) : (
           <div
             className={clsx(
               "px-1 text-right tabular-nums",
-              isSelected && !drop.active ? "text-white/80" : "text-mac-muted",
+              isSelected && !active ? "text-white/80" : "text-mac-muted",
             )}
           >
             {formatBytes(entry.size)}
@@ -234,7 +290,7 @@ function ListRow({
         <div
           className={clsx(
             "truncate px-1",
-            isSelected && !drop.active ? "text-white/80" : "text-mac-muted",
+            isSelected && !active ? "text-white/80" : "text-mac-muted",
           )}
         >
           {fileKindLabel(entry)}
@@ -247,6 +303,7 @@ function ListRow({
 export function FileList({ entries }: { entries: EntryDto[] }) {
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
+  const path = useExplorer((state) => state.path);
   const setSort = useExplorer((state) => state.setSort);
   const selected = useExplorer((state) => state.selected);
   const selectPaths = useExplorer((state) => state.selectPaths);
@@ -407,6 +464,7 @@ export function FileList({ entries }: { entries: EntryDto[] }) {
       <div
         ref={ref}
         onScroll={handleScroll}
+        data-drop-root={path}
         className="relative min-h-0 flex-1 overflow-auto"
         onClick={(event) => {
           if ((event.target as HTMLElement).closest("[data-entry]")) return;

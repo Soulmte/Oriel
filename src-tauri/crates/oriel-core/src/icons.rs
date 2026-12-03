@@ -50,12 +50,10 @@ fn fnv1a(value: &str) -> u64 {
     hash
 }
 
-const ICON_SIZE: i32 = 64;
-
-fn cache_key(path: &str) -> String {
+fn cache_key(path: &str, size: i32) -> String {
     match entry::stat(path) {
-        Ok(stat) => format!("v2|{path}|{}|{}", stat.mtime_ms, stat.size),
-        Err(_) => format!("v2|{path}|missing"),
+        Ok(stat) => format!("v3|{size}|{path}|{}|{}", stat.mtime_ms, stat.size),
+        Err(_) => format!("v3|{size}|{path}|missing"),
     }
 }
 
@@ -178,13 +176,13 @@ unsafe fn bitmap_to_rgba(hbitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
 
 /// Preferred path: the shell renders the icon at the size we ask for, with an
 /// alpha channel, which is also what Explorer draws.
-unsafe fn extract_with_factory(path: &str) -> Option<(u32, u32, Vec<u8>)> {
+unsafe fn extract_with_factory(path: &str, size: i32) -> Option<(u32, u32, Vec<u8>)> {
     let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
     let hbitmap = factory
         .GetImage(
             SIZE {
-                cx: ICON_SIZE,
-                cy: ICON_SIZE,
+                cx: size,
+                cy: size,
             },
             SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
         )
@@ -309,9 +307,9 @@ fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn extract(path: &str) -> Option<String> {
+fn extract(path: &str, size: i32) -> Option<String> {
     let converted = unsafe {
-        extract_with_factory(path).or_else(|| extract_with_shfileinfo(path))
+        extract_with_factory(path, size).or_else(|| extract_with_shfileinfo(path))
     }?;
     let (width, height, rgba) = converted;
     let png = encode_png(width, height, &rgba)?;
@@ -363,15 +361,19 @@ fn remember(key: String, value: Option<String>) {
 }
 
 /// Icons for up to 120 paths, as data URLs. Missing entries stay `None`.
-pub fn icons(paths: &[String]) -> BTreeMap<String, Option<String>> {
+///
+/// `size` is clamped to 16..=256; the grid asks for 64, the preview pane asks
+/// for 256 so executable artwork is not upscaled from a 64 px bitmap.
+pub fn icons(paths: &[String], size: i32) -> BTreeMap<String, Option<String>> {
     let mut out = BTreeMap::new();
+    let size = size.clamp(16, 256);
 
     unsafe {
         let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let owned = init.is_ok();
 
         for path in paths.iter().take(120) {
-            let key = cache_key(path);
+            let key = cache_key(path, size);
 
             if let Ok(cache) = CACHE.lock() {
                 if let Some(value) = cache.get(&key) {
@@ -386,7 +388,7 @@ pub fn icons(paths: &[String]) -> BTreeMap<String, Option<String>> {
                 continue;
             }
 
-            let value = extract(path);
+            let value = extract(path, size);
             write_disk_cache(&key, value.as_deref());
             remember(key, value.clone());
             out.insert(path.clone(), value);

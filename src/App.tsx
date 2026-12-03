@@ -5,12 +5,15 @@ import type { StartupTarget } from "./lib/system";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useClipboardSync } from "./hooks/useClipboardSync";
 import { useAppearanceEffects } from "./hooks/useAppearanceEffects";
+import { useNativeDrop } from "./hooks/useNativeDrop";
 import { AppProviders } from "./components/AppProviders";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
+import { TabBar } from "./components/TabBar";
 import { Breadcrumbs } from "./components/Breadcrumbs";
 import { ContentArea } from "./components/ContentArea";
+import { SelectionBar } from "./components/SelectionBar";
 import { PreviewPanel } from "./components/PreviewPanel";
 import { StatusBar } from "./components/StatusBar";
 import { ContextMenuLayer } from "./components/ContextMenuLayer";
@@ -76,6 +79,7 @@ function ExplorerShell() {
   useShortcuts();
   useClipboardSync();
   useAppearanceEffects();
+  useNativeDrop();
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-mac-bg text-mac-text">
@@ -104,10 +108,15 @@ function ExplorerShell() {
             </>
           ) : (
             <>
+              <TabBar />
               <Toolbar />
               <Breadcrumbs />
               <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                <ContentArea />
+                {/* The bar is centred over the listing, never over the preview pane. */}
+                <div className="relative flex min-w-0 flex-1">
+                  <ContentArea />
+                  <SelectionBar />
+                </div>
                 <PreviewPanel />
               </div>
               <StatusBar />

@@ -3,6 +3,10 @@ import type { EntryDto } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
 import { EDIT_PATH_EVENT } from "../lib/pathEvents";
 
+/** Finder-style type-ahead: printable keys accumulate for a moment. */
+let typeAheadBuffer = "";
+let typeAheadTimer: ReturnType<typeof setTimeout> | undefined;
+
 function findEntry(entryPath: string | undefined): EntryDto | undefined {
   if (!entryPath) return undefined;
   const state = useExplorer.getState();
@@ -91,6 +95,27 @@ export function useShortcuts() {
       // focused pane handle the key; only global actions above still apply.
       if (state.layout !== "1") return;
 
+      if (ctrl && key === "t") {
+        event.preventDefault();
+        state.openTab();
+        return;
+      }
+      if (ctrl && key === "w") {
+        event.preventDefault();
+        state.closeTab(state.activeTabId);
+        return;
+      }
+      if (ctrl && event.key === "Tab") {
+        event.preventDefault();
+        const { tabs, activeTabId } = state;
+        if (tabs.length < 2) return;
+        const index = Math.max(0, tabs.findIndex((tab) => tab.id === activeTabId));
+        const delta = event.shiftKey ? -1 : 1;
+        const next = tabs[(index + delta + tabs.length) % tabs.length];
+        if (next) state.switchTab(next.id);
+        return;
+      }
+
       if (ctrl && key === "f") {
         event.preventDefault();
         const input = document.querySelector<HTMLInputElement>("[data-search-input]");
@@ -164,6 +189,24 @@ export function useShortcuts() {
         return;
       }
 
+      // Type-ahead selection: one printable character at a time.
+      if (
+        !ctrl &&
+        !event.altKey &&
+        !event.metaKey &&
+        event.key.length === 1 &&
+        event.key !== " "
+      ) {
+        event.preventDefault();
+        typeAheadBuffer += event.key;
+        if (typeAheadTimer) clearTimeout(typeAheadTimer);
+        typeAheadTimer = setTimeout(() => {
+          typeAheadBuffer = "";
+        }, 700);
+        state.selectByPrefix(typeAheadBuffer.toLowerCase());
+        return;
+      }
+
       if (ctrl && event.shiftKey && key === "n") {
         event.preventDefault();
         state.openDialog({ kind: "new-folder" });
@@ -230,7 +273,7 @@ export function useShortcuts() {
         const entry = findEntry(state.selected[0]);
         if (entry) {
           event.preventDefault();
-          state.openDialog({ kind: "rename", entry });
+          state.beginRename(entry.path);
         }
         return;
       }

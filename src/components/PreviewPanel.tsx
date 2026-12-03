@@ -44,17 +44,16 @@ const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "webm", "mov", "mkv", "avi", "wm
 const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "wma", "aiff"]);
 /** Formats whose transparency reads better on a checkerboard. */
 const ALPHA_IMAGE_EXTENSIONS = new Set(["png", "webp", "gif", "avif", "svg", "ico", "tif", "tiff"]);
+/** Formats the browser can animate; a raster thumbnail would freeze them. */
+const ANIMATED_IMAGE_EXTENSIONS = new Set(["gif", "apng", "webp"]);
 
 const MAX_PREVIEW_CHARS = 20000;
 /** Rendered as formatted text instead of a raw code block. */
 const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
+/** Zip-based Word documents rendered page-for-page; legacy .doc stays text. */
+const DOCX_EXTS = new Set(["docx", "docm", "dotx", "dotm"]);
 /** Office packages whose text the service extracts with 7-Zip. */
 const OFFICE_TEXT_EXTS = new Set([
-  "docx", "docm", "dotx", "dotm", "pptx", "pptm", "ppsx", "potx",
-]);
-/** Prose wraps by default; code keeps its own line breaks and a line gutter. */
-const WRAP_BY_DEFAULT = new Set([
-  "txt", "log", "csv", "srt", "vtt", "rtf",
   "docx", "docm", "dotx", "dotm", "pptx", "pptm", "ppsx", "potx",
 ]);
 /** Entries listed under 内容 / 归档内容. */
@@ -70,10 +69,6 @@ const PANEL_BUTTON =
   "flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[6px] px-2 text-[11.5px] " +
   "transition-colors duration-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] " +
   "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50";
-const TAB_BUTTON =
-  "whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-[10.5px] transition-colors duration-100";
-const TAB_ON = `${TAB_BUTTON} bg-mac-surface text-mac-text shadow-[0_1px_2px_rgba(0,0,0,0.14)]`;
-const TAB_OFF = `${TAB_BUTTON} text-mac-muted hover:text-mac-text`;
 const ROW_BUTTON =
   "flex w-full items-center gap-1.5 rounded-[4px] px-1 py-0.5 text-left text-[11.5px] text-mac-text " +
   "transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]";
@@ -167,13 +162,18 @@ export function PreviewPanel() {
   const [info, setInfo] = useState<FileInfoDto | null>(null);
   const [text, setText] = useState<PreviewResponse | null>(null);
   const [textLoading, setTextLoading] = useState(false);
-  const [textMode, setTextMode] = useState<"render" | "source">("render");
-  const [wrap, setWrap] = useState(true);
+  const [docxLoading, setDocxLoading] = useState(false);
+  const [docxReady, setDocxReady] = useState(false);
+  const [docxFailed, setDocxFailed] = useState(false);
+  const docxScrollRef = useRef<HTMLDivElement | null>(null);
+  const docxStageRef = useRef<HTMLDivElement | null>(null);
   const [children, setChildren] = useState<EntryDto[] | null>(null);
   const [childCount, setChildCount] = useState(0);
   const [duration, setDuration] = useState<number | null>(null);
   const [mediaFailed, setMediaFailed] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  /** 256 px shell icon for the preview pane; the listing only caches 64 px. */
+  const [previewIcon, setPreviewIcon] = useState<string | null>(null);
 
   const sourceEntries = useMemo(
     () => (query.trim() && results ? results : entries),
@@ -201,6 +201,7 @@ export function PreviewPanel() {
   const shellIcon = entry ? shellIcons[entry.path] : undefined;
   const entryExt = entry?.ext ?? "";
   const isDirectory = entry?.kind === "directory";
+  const isDocx = DOCX_EXTS.has(entryExt);
   const isVideo = VIDEO_EXTENSIONS.has(entryExt);
   const isAudio = AUDIO_EXTENSIONS.has(entryExt);
   // WebView2 ships the Chromium PDF viewer, so a PDF only needs a URL.
@@ -228,9 +229,24 @@ export function PreviewPanel() {
     setMediaFailed(false);
     setImageFailed(false);
     setDuration(null);
-    setTextMode("render");
-    setWrap(!entryExt || WRAP_BY_DEFAULT.has(entryExt));
   }, [entryPath, entryExt]);
+
+  // The listing caches 64 px shell icons; request 256 px for the single item on
+  // screen so executable artwork stays sharp when drawn at ~96 px.
+  useEffect(() => {
+    setPreviewIcon(null);
+    if (!open || !entryPath || !shellIcon) return;
+    let cancelled = false;
+    api
+      .icons([entryPath], 256)
+      .then((result) => {
+        if (!cancelled) setPreviewIcon(result.icons[entryPath] ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entryPath, shellIcon]);
 
   // "重置布局" in the settings bumps this counter.
   useEffect(() => {
@@ -310,6 +326,75 @@ export function PreviewPanel() {
     };
   }, [open, entryPath, skipText]);
 
+  // Word documents render page-for-page with their own layout, fonts and
+  // spacing; docx-preview is imported lazily so the bundle stays small.
+  useEffect(() => {
+    setDocxReady(false);
+    setDocxFailed(false);
+    const node = docxStageRef.current;
+    if (!open || !entryPath || !isDocx || !node) {
+      setDocxLoading(false);
+      node?.replaceChildren();
+      return;
+    }
+    let cancelled = false;
+    node.replaceChildren();
+    setDocxLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch(api.mediaUrl(entryPath));
+        if (!response.ok) throw new Error("read failed");
+        const blob = await response.blob();
+        const { renderAsync } = await import("docx-preview");
+        if (cancelled) return;
+        await renderAsync(blob, node, undefined, {
+          className: "docx",
+          inWrapper: true,
+          breakPages: true,
+          ignoreLastRenderedPageBreak: true,
+          renderHeaders: true,
+          renderFooters: true,
+          useBase64URL: true,
+        });
+        if (cancelled || node !== docxStageRef.current) return;
+        setDocxReady(true);
+      } catch {
+        if (!cancelled) setDocxFailed(true);
+      } finally {
+        if (!cancelled) setDocxLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      node.replaceChildren();
+    };
+  }, [open, entryPath, isDocx]);
+
+  /** Shrink the rendered page to the panel width; the document keeps its ratio. */
+  const fitDocx = useCallback(() => {
+    const scroll = docxScrollRef.current;
+    const stage = docxStageRef.current;
+    if (!scroll || !stage) return;
+    const wrapper = stage.querySelector<HTMLElement>(".docx-wrapper");
+    if (!wrapper) return;
+    wrapper.style.zoom = "1";
+    const natural = wrapper.scrollWidth || wrapper.offsetWidth;
+    if (!natural) return;
+    const available = scroll.clientWidth - 8;
+    const zoom = Math.max(0.2, Math.min(1.3, available / natural));
+    wrapper.style.zoom = String(zoom);
+  }, []);
+
+  useEffect(() => {
+    if (!docxReady) return;
+    fitDocx();
+    const scroll = docxScrollRef.current;
+    if (!scroll) return;
+    const observer = new ResizeObserver(() => fitDocx());
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [docxReady, fitDocx]);
+
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     dragRef.current = { startX: event.clientX, startWidth: width };
@@ -335,14 +420,6 @@ export function PreviewPanel() {
 
   const previewText = text?.content ?? "";
   const shownText = previewText.slice(0, MAX_PREVIEW_CHARS);
-  const sourceLines = useMemo(
-    () => (shownText ? shownText.split("\n") : []),
-    [shownText],
-  );
-  const lineNumbers = useMemo(
-    () => sourceLines.map((_, index) => index + 1).join("\n"),
-    [sourceLines],
-  );
 
   /**
    * An SVG that declares `width="100%" height="100%"` has no intrinsic size, so
@@ -390,17 +467,24 @@ export function PreviewPanel() {
 
   const thumbnail = entry ? thumbnailFor(entry, 512) : undefined;
   const parent = entry ? parentPath(entry.path, platform) : null;
+  // GIF/APNG/animated WebP must load the original file: the server thumbnail is
+  // a single still frame, which is why the preview looked frozen.
+  const animatedUrl =
+    entry && ANIMATED_IMAGE_EXTENSIONS.has(entryExt) ? api.mediaUrl(entry.path) : null;
+  const imageSource = animatedUrl ?? thumbnail;
+  const previewShellIcon = previewIcon ?? shellIcon;
   const mediaUrl =
     entry && (isVideo || isAudio || isSvg) ? api.mediaUrl(entry.path) : null;
   const pdfUrl = entry && isPdf ? api.mediaUrl(entry.path) : null;
 
-  const textLines = previewText ? sourceLines.length : null;
   const isMarkdown = Boolean(
     text?.ext && MARKDOWN_EXTS.has(text.ext.toLowerCase()),
   );
   const isOfficeText = Boolean(
     text?.ext && OFFICE_TEXT_EXTS.has(text.ext.toLowerCase()),
   );
+  /** Code-ish previews keep a monospace face; prose and office text do not. */
+  const textIsCode = !isMarkdown && !isOfficeText;
   const inArchive = archiveNode;
 
   const sizeLabel = (() => {
@@ -431,14 +515,6 @@ export function PreviewPanel() {
     void navigator.clipboard
       .writeText(entry.path)
       .then(() => notify("已复制路径"))
-      .catch(() => notify("复制失败"));
-  };
-
-  const copyText = () => {
-    if (!previewText) return;
-    void navigator.clipboard
-      .writeText(previewText)
-      .then(() => notify(`已复制 ${previewText.length} 个字符`))
       .catch(() => notify("复制失败"));
   };
 
@@ -504,11 +580,13 @@ export function PreviewPanel() {
 
   const hasInlinePreview =
     Boolean(previewText) ||
+    textLoading ||
+    isDocx ||
     isVideo ||
     isAudio ||
     isPdf ||
     isSvg ||
-    Boolean(thumbnail) ||
+    Boolean(imageSource) ||
     isDirectory ||
     archiveFile;
 
@@ -672,7 +750,7 @@ export function PreviewPanel() {
                   src={pdfUrl}
                   title={entry.name}
                   onError={() => setMediaFailed(true)}
-                  className="h-[320px] w-full rounded-md border border-mac-line bg-white"
+                  className="h-[220px] w-full rounded-md border border-mac-line bg-white"
                 />
               ) : isVideo && mediaUrl && !mediaFailed ? (
                 <video
@@ -687,7 +765,7 @@ export function PreviewPanel() {
                 />
               ) : isAudio && mediaUrl && !mediaFailed ? (
                 <div className="flex w-full flex-col items-center gap-3">
-                  <FileIcon entry={entry} size={60} shellIcon={shellIcon} />
+                  <FileIcon entry={entry} size={60} shellIcon={previewShellIcon} />
                   <audio
                     src={mediaUrl}
                     controls
@@ -721,7 +799,7 @@ export function PreviewPanel() {
                     }}
                   />
                 </button>
-              ) : thumbnail && !imageFailed ? (
+              ) : imageSource && !imageFailed ? (
                 <button
                   type="button"
                   title="双击用默认应用打开"
@@ -729,21 +807,55 @@ export function PreviewPanel() {
                   className="grid max-w-full place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50"
                 >
                   <img
-                    src={thumbnail}
+                    src={imageSource}
                     alt=""
                     draggable={false}
                     onError={() => setImageFailed(true)}
-                    className="max-h-[240px] w-auto max-w-full rounded-md object-contain"
+                    className="max-h-[200px] w-auto max-w-full rounded-md object-contain"
                     style={imageStyle}
                   />
                 </button>
+              ) : isDocx && !docxFailed ? (
+                <div className="relative h-[200px] w-full overflow-hidden rounded-md border border-mac-line bg-[#e9e9ec] text-left shadow-sm">
+                  <div ref={docxScrollRef} className="absolute inset-0 overflow-auto p-2">
+                    <div ref={docxStageRef} className="docx-stage" />
+                  </div>
+                  {(docxLoading || !docxReady) && (
+                    <div className="absolute inset-0 grid place-items-center bg-[#e9e9ec]/80 text-[11.5px] text-[#6b6b70]">
+                      正在渲染 Word 文档…
+                    </div>
+                  )}
+                </div>
+              ) : textLoading ? (
+                <div className="flex h-[160px] w-full items-center justify-center rounded-md border border-mac-line bg-white/60 text-[11.5px] text-mac-muted dark:bg-white/[0.04]">
+                  正在读取内容…
+                </div>
+              ) : previewText ? (
+                <div className="max-h-[200px] w-full select-text overflow-auto rounded-md border border-mac-line bg-mac-surface px-3.5 py-3 text-left shadow-sm">
+                  {isMarkdown ? (
+                    <div className="text-[12px] leading-6 text-mac-text">
+                      <Markdown text={shownText} />
+                    </div>
+                  ) : (
+                    <pre
+                      className={clsx(
+                        "whitespace-pre-wrap break-words text-mac-text",
+                        textIsCode
+                          ? "font-mono text-[11px] leading-5"
+                          : "font-sans text-[12px] leading-6",
+                      )}
+                    >
+                      {shownText}
+                    </pre>
+                  )}
+                </div>
               ) : isDirectory ? (
                 <SFFolderFill
                   size={96}
                   className="text-[var(--folder-tint)]"
                 />
               ) : (
-                <FileIcon entry={entry} size={96} shellIcon={shellIcon} />
+                <FileIcon entry={entry} size={96} shellIcon={previewShellIcon} />
               )}
             </div>
 
@@ -788,15 +900,6 @@ export function PreviewPanel() {
             )}
             {info?.pdf?.pages && (
               <InfoRow label="页数" value={`${info.pdf.pages} 页`} />
-            )}
-            {previewText && (
-              <InfoRow
-                label="文本"
-                value={`${textLines ?? 0} 行 · ${previewText.length} 字符`}
-              />
-            )}
-            {text?.encoding === "utf8" && previewText && (
-              <InfoRow label="编码" value="UTF-8" />
             )}
             {info?.readonly && <InfoRow label="属性" value="只读" />}
             {info?.isLink && <InfoRow label="属性" value="链接" />}
@@ -877,94 +980,6 @@ export function PreviewPanel() {
                   </p>
                 </div>
               )
-            )}
-
-            {textLoading && (
-              <div className="mt-4 text-[11px] text-mac-muted">正在读取内容…</div>
-            )}
-
-            {previewText && (
-              <div className="mt-4">
-                <div className="mb-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-mac-muted">
-                  <span className="whitespace-nowrap font-medium">内容预览</span>
-                  <span className="whitespace-nowrap text-[10.5px] text-mac-muted/70">
-                    {textLines ?? 0} 行
-                  </span>
-                  {text?.truncated && (
-                    <span className="whitespace-nowrap text-[10.5px] text-mac-muted/70">
-                      仅显示开头
-                    </span>
-                  )}
-                  {isOfficeText && (
-                    <span className="whitespace-nowrap text-[10.5px] text-mac-muted/70">
-                      仅提取文字
-                    </span>
-                  )}
-                  <span className="ml-auto flex items-center gap-1">
-                    {isMarkdown && (
-                      <span className="flex rounded-[5px] bg-black/[0.05] p-0.5 dark:bg-white/[0.08]">
-                        <button
-                          type="button"
-                          onClick={() => setTextMode("render")}
-                          className={textMode === "render" ? TAB_ON : TAB_OFF}
-                        >
-                          预览
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setTextMode("source")}
-                          className={textMode === "source" ? TAB_ON : TAB_OFF}
-                        >
-                          源码
-                        </button>
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setWrap((value) => !value)}
-                      title={wrap ? "关闭自动换行，显示行号" : "自动换行，方便读长段落"}
-                      className={clsx(
-                        "whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-[10.5px] transition-colors",
-                        wrap
-                          ? "bg-black/[0.07] text-mac-text dark:bg-white/[0.12]"
-                          : "text-mac-muted hover:bg-black/[0.06] hover:text-mac-text dark:hover:bg-white/[0.08]",
-                      )}
-                    >
-                      换行
-                    </button>
-                    <button
-                      type="button"
-                      onClick={copyText}
-                      title="复制全部内容"
-                      className="whitespace-nowrap rounded-[4px] px-1.5 py-0.5 text-[10.5px] text-mac-muted transition-colors hover:bg-black/[0.06] hover:text-mac-text dark:hover:bg-white/[0.08]"
-                    >
-                      复制
-                    </button>
-                  </span>
-                </div>
-                {isMarkdown && textMode === "render" ? (
-                  <div className="max-h-[420px] select-text overflow-y-auto rounded-md bg-black/[0.03] px-3 py-2.5 text-[12px] leading-6 text-mac-text dark:bg-white/[0.04]">
-                    <Markdown text={shownText} />
-                  </div>
-                ) : (
-                  <div className="max-h-[420px] overflow-auto rounded-md bg-black/[0.04] dark:bg-white/[0.05]">
-                    {wrap ? (
-                      <pre className="select-text whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-[11px] leading-5 text-mac-text/90">
-                        {shownText}
-                      </pre>
-                    ) : (
-                      <div className="flex w-max min-w-full">
-                        <pre className="sticky left-0 z-10 shrink-0 select-none border-r border-mac-line/60 bg-mac-surface px-2 py-2 text-right font-mono text-[10px] leading-5 text-mac-muted/60">
-                          {lineNumbers}
-                        </pre>
-                        <pre className="select-text px-2.5 py-2 font-mono text-[11px] leading-5 text-mac-text/90">
-                          {shownText}
-                        </pre>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
             )}
 
             {!hasInlinePreview && !textLoading && (

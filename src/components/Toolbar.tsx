@@ -13,10 +13,11 @@ import type { Key } from "@heroui/react";
 import type { ReactNode } from "react";
 import {
   SFArrowClockwise,
-  SFArrowDown,
-  SFArrowUp,
+  SFArrowUpArrowDown,
   SFArrowUpRightSquare,
   SFCheckmark,
+  SFCheckmarkSquare,
+  SFCheckmarkSquareFill,
   SFChevronLeft,
   SFChevronRight,
   SFChevronUp,
@@ -24,11 +25,13 @@ import {
   SFEllipsis,
   SFEye,
   SFFolderBadgePlus,
+  SFFolderFill,
+  SFFolderFillBadgePlus,
   SFGearshapeFill,
   SFLink,
   SFLine3Horizontal,
   SFListBullet,
-  SFMagnifyingglass,
+  SFRectangleStackFill,
   SFSliderHorizontal3,
   SFPencil,
   SFPlus,
@@ -64,16 +67,26 @@ const SEARCH_SCOPE_LABELS: Record<SearchScope, string> = {
 };
 const GROUP_KEYS = Object.keys(GROUP_LABELS) as GroupKey[];
 
+/** Each search scope gets its own macOS-style glyph. */
+function ScopeIcon({ scope, size = 14 }: { scope: SearchScope; size?: number }) {
+  if (scope === "folder") return <SFFolderFill size={size} />;
+  if (scope === "disk") return <SFExternaldriveFill size={size} />;
+  return <SFRectangleStackFill size={size} />;
+}
+
 function IconButton({
   label,
   hint,
   disabled,
+  active,
   onPress,
   children,
 }: {
   label: string;
   hint?: string;
   disabled?: boolean;
+  /** Keeps the button lit while the option it toggles is on. */
+  active?: boolean;
   onPress: () => void;
   children: ReactNode;
 }) {
@@ -86,7 +99,9 @@ function IconButton({
         aria-label={label}
         isDisabled={disabled}
         onPress={onPress}
-        className={TOOL_ICON_CLASS}
+        className={`${TOOL_ICON_CLASS} ${
+          active ? "bg-black/[0.07] text-mac-text dark:bg-white/[0.12]" : ""
+        }`}
       >
         {children}
       </Button>
@@ -153,6 +168,8 @@ export function Toolbar() {
   const setLayout = useExplorer((state) => state.setLayout);
   const exitPanes = useExplorer((state) => state.exitPanes);
   const paneActivePath = useExplorer((state) => state.paneActivePath);
+  const itemCheckboxes = useExplorer((state) => state.itemCheckboxes);
+  const setItemCheckboxes = useExplorer((state) => state.setItemCheckboxes);
 
   /** Collapse text labels when the window (or the UI scale) gets narrow. */
   const bar = useRef<HTMLDivElement>(null);
@@ -355,7 +372,7 @@ export function Toolbar() {
           className={TOOL_BUTTON_CLASS}
           aria-label={`排序：${SORT_LABELS[sortKey]}${sortDir === "asc" ? "升序" : "降序"}`}
         >
-          {sortDir === "asc" ? <SFArrowUp size={14} /> : <SFArrowDown size={14} />}
+          <SFArrowUpArrowDown size={14} />
           <span className="whitespace-nowrap">
             {showLabels ? SORT_LABELS[sortKey] : "排序"}
           </span>
@@ -414,119 +431,66 @@ export function Toolbar() {
 
       <LayoutSwitcher layout={layout} onPick={applyLayout} />
 
-      <div className="ml-auto flex min-w-0 items-center gap-2">
-        <Dropdown>
-          <Button
-            size="sm"
-            variant="ghost"
-            className={TOOL_BUTTON_CLASS}
-            aria-label={`搜索范围：${SEARCH_SCOPE_LABELS[searchScope]}`}
-          >
-            {searchScope === "folder" ? (
-              <SFMagnifyingglass size={14} />
-            ) : (
-              <SFExternaldriveFill size={14} />
-            )}
-            <span className="whitespace-nowrap">{SEARCH_SCOPE_LABELS[searchScope]}</span>
-          </Button>
-          <Dropdown.Popover placement="bottom end" className="min-w-[184px]">
-            <Dropdown.Menu onAction={(key) => setSearchScope(String(key) as SearchScope)}>
-              {(Object.keys(SEARCH_SCOPE_LABELS) as SearchScope[]).map((scope) => (
-                <Dropdown.Item key={scope} id={scope} textValue={SEARCH_SCOPE_LABELS[scope]}>
-                  <Label>{SEARCH_SCOPE_LABELS[scope]}</Label>
-                  {searchScope === scope && (
-                    <SFCheckmark size={14} className="ml-auto text-muted" />
-                  )}
-                </Dropdown.Item>
-              ))}
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-        </Dropdown>
-
-        <Dropdown>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="ghost"
-            className={TOOL_ICON_CLASS}
-            aria-label="新建"
-          >
-            <SFPlus size={16} />
-          </Button>
-          <Dropdown.Popover placement="bottom end" className="w-[268px]">
-            <Dropdown.Menu
-              onAction={(key) => {
-                const value = String(key);
-                if (value === "folder") {
-                  openDialog({ kind: "new-folder" });
-                  return;
-                }
-                const type = NEW_FILE_TYPES.find((item) => item.extension === value);
-                if (!type) return;
-                openDialog({
-                  kind: "new-file",
-                  extension: type.extension,
-                  label: type.label,
-                  content: type.content,
-                  suggested: type.suggested,
-                  template: type.template,
-                });
-              }}
-            >
-              <Dropdown.Item id="folder" textValue="新建文件夹">
-                <SFFolderBadgePlus size={16} className="shrink-0 text-muted" />
-                <Label>新建文件夹</Label>
-                <span className="ml-auto text-[11px] text-muted">Ctrl+Shift+N</span>
-              </Dropdown.Item>
-              <Separator />
-              {NEW_FILE_TYPES.map((type) => (
-                <Dropdown.Item
-                  key={type.extension}
-                  id={type.extension}
-                  textValue={`${type.label} .${type.extension}`}
-                >
-                  <span className="grid size-5 shrink-0 place-items-center">
-                    <FormatIcon ext={type.extension} size={20} />
-                  </span>
-                  <Label>{type.label}</Label>
-                  <span className="ml-auto text-[11px] text-muted">
-                    .{type.extension}
-                  </span>
-                </Dropdown.Item>
-              ))}
-            </Dropdown.Menu>
-          </Dropdown.Popover>
-          </Dropdown>
-
-        <SearchField
-          aria-label="搜索"
-          value={query}
-          onChange={setQuery}
-          onSubmit={() => undefined}
-          variant="secondary"
-          className="w-[150px] shrink-0 lg:w-[190px] 2xl:w-[240px]"
+      {/* Create lives with the view controls; it used to split the search scope
+          button from its field, which read as a single search control. */}
+      <Dropdown>
+        <Button
+          isIconOnly
+          size="sm"
+          variant="ghost"
+          className={TOOL_ICON_CLASS}
+          aria-label="新建"
         >
-          <SearchField.Group className="h-7 w-full rounded-[7px]">
-            <SearchField.SearchIcon className="size-3.5" />
-            <SearchField.Input
-              data-search-input
-              placeholder="搜索"
-              className="w-full text-[12.5px] placeholder:text-mac-muted"
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setQuery("");
-                  (event.target as HTMLInputElement).blur();
-                }
-              }}
-            />
-            <SearchField.ClearButton />
-          </SearchField.Group>
-        </SearchField>
+          <SFPlus size={16} />
+        </Button>
+        <Dropdown.Popover placement="bottom start" className="w-[268px]">
+          <Dropdown.Menu
+            onAction={(key) => {
+              const value = String(key);
+              if (value === "folder") {
+                openDialog({ kind: "new-folder" });
+                return;
+              }
+              const type = NEW_FILE_TYPES.find((item) => item.extension === value);
+              if (!type) return;
+              openDialog({
+                kind: "new-file",
+                extension: type.extension,
+                label: type.label,
+                content: type.content,
+                suggested: type.suggested,
+                template: type.template,
+              });
+            }}
+          >
+            <Dropdown.Item id="folder" textValue="新建文件夹">
+              <span className="grid size-5 shrink-0 place-items-center">
+                <SFFolderFillBadgePlus size={20} className="text-[var(--folder-tint)]" />
+              </span>
+              <Label>新建文件夹</Label>
+              <span className="ml-auto text-[11px] text-muted">Ctrl+Shift+N</span>
+            </Dropdown.Item>
+            <Separator />
+            {NEW_FILE_TYPES.map((type) => (
+              <Dropdown.Item
+                key={type.extension}
+                id={type.extension}
+                textValue={`${type.label} .${type.extension}`}
+              >
+                <span className="grid size-5 shrink-0 place-items-center">
+                  <FormatIcon ext={type.extension} size={20} />
+                </span>
+                <Label>{type.label}</Label>
+                <span className="ml-auto text-[11px] text-muted">
+                  .{type.extension}
+                </span>
+              </Dropdown.Item>
+            ))}
+          </Dropdown.Menu>
+        </Dropdown.Popover>
+      </Dropdown>
 
-        {searching && (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-mac-muted" />
-        )}
-
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         {selected.length > 1 && (
           <Tooltip delay={500}>
             <Button
@@ -547,6 +511,18 @@ export function Toolbar() {
             </Tooltip.Content>
           </Tooltip>
         )}
+
+        <IconButton
+          label={itemCheckboxes ? "隐藏项目复选框" : "显示项目复选框"}
+          active={itemCheckboxes}
+          onPress={() => setItemCheckboxes(!itemCheckboxes)}
+        >
+          {itemCheckboxes ? (
+            <SFCheckmarkSquareFill size={16} />
+          ) : (
+            <SFCheckmarkSquare size={16} />
+          )}
+        </IconButton>
 
         <Tooltip delay={500}>
           <Button
@@ -620,6 +596,67 @@ export function Toolbar() {
             </Dropdown.Menu>
           </Dropdown.Popover>
         </Dropdown>
+
+        {/* Search sits at the far right, scope and field together, like Finder. */}
+        <Dropdown>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={TOOL_BUTTON_CLASS}
+            aria-label={`搜索范围：${SEARCH_SCOPE_LABELS[searchScope]}`}
+          >
+            <ScopeIcon scope={searchScope} />
+            {showLabels && (
+              <span className="whitespace-nowrap">
+                {SEARCH_SCOPE_LABELS[searchScope]}
+              </span>
+            )}
+          </Button>
+          <Dropdown.Popover placement="bottom end" className="min-w-[184px]">
+            <Dropdown.Menu onAction={(key) => setSearchScope(String(key) as SearchScope)}>
+              {(Object.keys(SEARCH_SCOPE_LABELS) as SearchScope[]).map((scope) => (
+                <Dropdown.Item key={scope} id={scope} textValue={SEARCH_SCOPE_LABELS[scope]}>
+                  <span className="shrink-0 text-muted">
+                    <ScopeIcon scope={scope} />
+                  </span>
+                  <Label>{SEARCH_SCOPE_LABELS[scope]}</Label>
+                  {searchScope === scope && (
+                    <SFCheckmark size={14} className="ml-auto text-muted" />
+                  )}
+                </Dropdown.Item>
+              ))}
+            </Dropdown.Menu>
+          </Dropdown.Popover>
+        </Dropdown>
+
+        <SearchField
+          aria-label="搜索"
+          value={query}
+          onChange={setQuery}
+          onSubmit={() => undefined}
+          variant="secondary"
+          className="w-[168px] min-w-[104px] shrink"
+        >
+          <SearchField.Group className="h-7 w-full rounded-[7px]">
+            <SearchField.SearchIcon className="size-3.5" />
+            <SearchField.Input
+              data-search-input
+              placeholder="搜索"
+              className="w-full text-[12.5px] placeholder:text-mac-muted"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setQuery("");
+                  (event.target as HTMLInputElement).blur();
+                }
+              }}
+            />
+            <SearchField.ClearButton />
+          </SearchField.Group>
+        </SearchField>
+
+        {searching && (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-mac-muted" />
+        )}
       </div>
     </div>
   );

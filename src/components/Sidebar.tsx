@@ -27,6 +27,7 @@ import { useExplorer } from "../store/explorer";
 import { useDropTarget } from "../hooks/useDropTarget";
 import { dragKind } from "../lib/dnd";
 import { formatBytes, samePath, startsWithPath } from "../lib/format";
+import { isTauri } from "../lib/window";
 
 const SPECIAL_ICONS: Record<
   string,
@@ -107,6 +108,10 @@ function SidebarItem({
 }) {
   const dropPaths = useExplorer((state) => state.dropPaths);
   const go = useExplorer((state) => state.go);
+  const nativeDrop = useExplorer((state) =>
+    dropPath ? state.nativeDropPath === dropPath : false,
+  );
+  const tauri = isTauri();
 
   const drop = useDropTarget({
     enabled: Boolean(dropPath),
@@ -125,12 +130,13 @@ function SidebarItem({
       title={title ?? label}
       aria-label={label}
       aria-current={active ? "page" : undefined}
-      {...drop.dropProps}
+      data-drop-path={dropPath}
+      {...(tauri ? {} : drop.dropProps)}
       className={clsx(
         "group flex h-[30px] w-full items-center rounded-[6px] text-left text-[13px] leading-4 transition-colors",
         compact ? "justify-center px-0" : "gap-2.5 px-2",
         "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
-        drop.active
+        drop.active || nativeDrop
           ? "bg-mac-blue/25 ring-1 ring-inset ring-mac-blue"
           : active
             ? "bg-black/[0.085] font-medium text-mac-text dark:bg-white/[0.13]"

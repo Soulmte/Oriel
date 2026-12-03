@@ -107,6 +107,7 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_drag::init())
         .invoke_handler(tauri::generate_handler![
             shell::open_properties,
             shell::shell_delete,

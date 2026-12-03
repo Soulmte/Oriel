@@ -31,6 +31,8 @@ export function SettingsBrowsing() {
   const setShowThumbnails = useExplorer((state) => state.setShowThumbnails);
   const singleClickOpen = useExplorer((state) => state.singleClickOpen);
   const setSingleClickOpen = useExplorer((state) => state.setSingleClickOpen);
+  const selectionBar = useExplorer((state) => state.selectionBar);
+  const setSelectionBar = useExplorer((state) => state.setSelectionBar);
   const sidebarFavorites = useExplorer((state) => state.sidebarFavorites);
   const setSidebarFavorites = useExplorer((state) => state.setSidebarFavorites);
   const listColumns = useExplorer((state) => state.listColumns);
@@ -147,6 +149,17 @@ export function SettingsBrowsing() {
             label="单击打开"
             selected={singleClickOpen}
             onChange={setSingleClickOpen}
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          title="选中时显示快捷操作栏"
+          detail="选中项目时在窗口底部浮出一排常用操作，不必每次都右键"
+        >
+          <SettingsSwitch
+            label="选中时显示快捷操作栏"
+            selected={selectionBar}
+            onChange={setSelectionBar}
           />
         </SettingsRow>
 
