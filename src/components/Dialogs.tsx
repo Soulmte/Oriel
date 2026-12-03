@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Modal } from "@heroui/react";
+import { SFFolderFill } from "sf-symbols-lib/dualtone";
 import type { ConflictPolicy } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
 import { basename, fileKindLabel, formatBytes, formatDate } from "../lib/format";
@@ -291,7 +292,7 @@ export function Dialogs() {
                   {dialog?.kind === "rename"
                     ? "重命名"
                     : dialog?.kind === "new-file"
-                      ? `新建${dialog.label}`
+                      ? `新建${/^[A-Za-z]/.test(dialog.label) ? " " : ""}${dialog.label}`
                       : "新建文件夹"}
                 </Modal.Heading>
               </Modal.Header>
@@ -310,13 +311,22 @@ export function Dialogs() {
                       {entry ? (
                         <FileIcon entry={entry} size={48} />
                       ) : isDirectory ? (
-                        <FormatIcon ext="" size={44} />
+                        <SFFolderFill
+                          size={44}
+                          className="text-[var(--folder-tint)]"
+                        />
                       ) : (
                         <FormatIcon ext={extension} size={44} />
                       )}
                     </span>
                     <span className="w-full truncate text-center text-[10.5px] leading-4 text-mac-muted">
-                      {entry ? fileKindLabel(entry) : isDirectory ? "文件夹" : "新文件"}
+                      {entry
+                        ? fileKindLabel(entry)
+                        : isDirectory
+                          ? "文件夹"
+                          : dialog?.kind === "new-file"
+                            ? dialog.label
+                            : "新文件"}
                     </span>
                     {entry && entry.kind === "file" && (
                       <span className="text-center text-[10.5px] leading-4 tabular-nums text-mac-muted/80">

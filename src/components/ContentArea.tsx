@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 import {
   SFExclamationmarkTriangleFill,
+  SFFolderBadgePlus,
   SFFolderFill,
   SFMagnifyingglass,
 } from "sf-symbols-lib/dualtone";
 import { Button, Spinner } from "@heroui/react";
 import { useExplorer } from "../store/explorer";
+import { isArchivePath } from "../lib/archivePath";
 import { FileGrid } from "./FileGrid";
 import { FileList } from "./FileList";
 
@@ -69,6 +71,7 @@ export function ContentArea() {
   const dragging = useExplorer((state) => state.dragging);
   const frozenEntries = useExplorer((state) => state.frozenEntries);
   const frozenPath = useExplorer((state) => state.frozenPath);
+  const openDialog = useExplorer((state) => state.openDialog);
 
   // Hover-navigation during a drag swaps the folder under the pointer. The
   // listing that owns the dragged tile has to stay in the document or the
@@ -182,18 +185,6 @@ export function ContentArea() {
     );
   }
 
-  if (entries.length === 0) {
-    return (
-      <div className="min-h-0 flex-1 bg-mac-surface">
-        <CenteredState
-          icon={<SFFolderFill size={24} />}
-          title="文件夹为空"
-          detail="这里还没有内容。按 Ctrl+Shift+N 新建一个文件夹。"
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden bg-mac-surface">
       <div className="h-full">
@@ -203,6 +194,35 @@ export function ContentArea() {
           <FileList entries={frozenEntries ?? entries} />
         )}
       </div>
+
+      {entries.length === 0 && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center px-6">
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <div className="grid size-14 place-items-center rounded-2xl bg-black/[0.04] text-mac-muted dark:bg-white/[0.06]">
+              <SFFolderFill size={24} className="text-[var(--folder-tint)]" />
+            </div>
+            <div className="text-[14px] font-medium text-mac-text">
+              {isArchivePath(path) ? "归档为空" : "文件夹为空"}
+            </div>
+            <div className="text-[12px] leading-5 text-mac-muted">
+              {isArchivePath(path)
+                ? "归档内容只读，先解压再编辑。"
+                : "右键或按 Ctrl+Shift+N 新建。"}
+            </div>
+            {!isArchivePath(path) && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="pointer-events-auto"
+                onPress={() => openDialog({ kind: "new-folder" })}
+              >
+                <SFFolderBadgePlus size={14} />
+                新建文件夹
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {frozen && (
         <div className="absolute inset-0 bg-mac-surface">

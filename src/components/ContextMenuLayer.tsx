@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { ClipboardPaste, Copy, Eye, FolderOpen, FolderPlus, Info, Link2, LockKeyhole, MonitorUp, MoreHorizontal, PackageOpen, Pencil, RefreshCw, Scissors, Settings2, Trash2, Undo2 } from "lucide-react";
+import { SFFolderBadgePlus, SFPlus } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../store/explorer";
 import {
   isNativeShellAvailable,
@@ -13,6 +14,8 @@ import {
 } from "../lib/contextMenuPrefs";
 import type { ShellVerb } from "../lib/shell";
 import { basename } from "../lib/format";
+import { FormatIcon } from "../lib/fileIcons";
+import { NEW_FILE_TYPES } from "../lib/newFileTypes";
 import { PopupMenu, type MenuItem } from "./PopupMenu";
 
 export function ContextMenuLayer() {
@@ -59,20 +62,46 @@ export function ContextMenuLayer() {
 
     const entry = menu.entry;
     if (!entry) {
+      const inArchive = isArchivePath(path);
       return [
         {
-          id: "new-folder",
-          label: "新建文件夹",
-          icon: <FolderPlus className="size-3.5" />,
-          shortcut: "Ctrl+Shift+N",
-          onSelect: () => openDialog({ kind: "new-folder" }),
+          id: "new",
+          label: "新建",
+          icon: <SFPlus size={14} />,
+          disabled: inArchive,
+          title: inArchive ? "归档内容只读，请先解压到文件夹" : undefined,
+          children: [
+            {
+              id: "new-folder",
+              label: "新建文件夹",
+              icon: <SFFolderBadgePlus size={14} />,
+              shortcut: "Ctrl+Shift+N",
+              onSelect: () => openDialog({ kind: "new-folder" }),
+            },
+            { id: "new-sep", separator: true },
+            ...NEW_FILE_TYPES.map((type) => ({
+              id: `new-${type.extension}`,
+              label: type.label,
+              icon: <FormatIcon ext={type.extension} size={16} />,
+              shortcut: `.${type.extension}`,
+              onSelect: () =>
+                openDialog({
+                  kind: "new-file",
+                  extension: type.extension,
+                  label: type.label,
+                  content: type.content,
+                  suggested: type.suggested,
+                  template: type.template,
+                }),
+            })),
+          ],
         },
         {
           id: "canvas-paste",
           label: "粘贴",
           icon: <ClipboardPaste className="size-3.5" />,
           shortcut: "Ctrl+V",
-          disabled: !clipboard || clipboard.paths.length === 0,
+          disabled: inArchive || !clipboard || clipboard.paths.length === 0,
           onSelect: () => void paste(),
         },
         {
