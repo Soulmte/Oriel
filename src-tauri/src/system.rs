@@ -483,12 +483,33 @@ pub fn take_startup_paths(state: State<'_, StartupPaths>) -> Vec<StartupTarget> 
 /// Quiet installer command: `/S` for NSIS, `/passive` for MSI. NSIS reopens the
 /// app from its POSTINSTALL hook (`nsis-hooks.nsh`); MSI cannot, so cmd waits
 /// for it and starts the app afterwards.
-fn install_command_line(ext: &str, installer: &str, exe: &str) -> Option<String> {
+/// Arguments for `cmd /C`, passed one by one so Rust only quotes the paths
+/// (joining them into a single string lets Rust escape the quotes as `\"`,
+/// which `cmd` and `start` then misread as a literal backslash).
+fn install_arguments(ext: &str, installer: &str, exe: &str) -> Option<Vec<String>> {
     match ext {
-        "exe" => Some(format!("start \"\" /wait \"{installer}\" /S")),
-        "msi" => Some(format!(
-            "start \"\" /wait msiexec /i \"{installer}\" /passive & start \"\" \"{exe}\""
-        )),
+        "exe" => Some(vec![
+            "/C".into(),
+            "start".into(),
+            String::new(),
+            "/wait".into(),
+            installer.into(),
+            "/S".into(),
+        ]),
+        "msi" => Some(vec![
+            "/C".into(),
+            "start".into(),
+            String::new(),
+            "/wait".into(),
+            "msiexec".into(),
+            "/i".into(),
+            installer.into(),
+            "/passive".into(),
+            "&".into(),
+            "start".into(),
+            String::new(),
+            exe.into(),
+        ]),
         _ => None,
     }
 }
@@ -519,11 +540,11 @@ pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     // The app has to exit before the installer can replace its exe. A detached
     // cmd waits for the installer to finish and then relaunches the new build,
     // so the update lands with the window back on screen.
-    let Some(line) = install_command_line(&ext, &target, &installed) else {
+    let Some(args) = install_arguments(&ext, &target, &installed) else {
         return Err("不支持的安装包类型".into());
     };
     let mut command = Command::new("cmd");
-    command.args(["/C", &line]);
+    command.args(&args);
     #[cfg(windows)]
     {
         command.creation_flags(CREATE_NO_WINDOW);
@@ -914,24 +935,32 @@ mod tests {
         let _ = reg(&["delete", key, "/f"]).status();
     }
 
-    /// The NSIS hook relaunches the app, so the exe line must only install;
-    /// the MSI line has to start it itself, with both paths still quoted.
+    /// Paths reach `cmd` intact: the NSIS hook relaunches the app, so the exe
+    /// line only installs; the MSI line starts it itself. Passing arguments
+    /// separately avoids Rust escaping the quotes inside a joined command.
     #[test]
-    fn install_line_quotes_both_paths() {
-        let line = install_command_line(
+    fn install_arguments_keep_paths_intact() {
+        let args = install_arguments(
             "exe",
             r"C:\Users\lq\AppData\Local\Temp\oriel-updates\setup.exe",
             r"D:\software\Oriel\oriel.exe",
         )
         .unwrap();
+        assert_eq!(args[0], "/C");
+        assert_eq!(args[1], "start");
+        assert_eq!(args[2], "");
+        assert_eq!(args[3], "/wait");
         assert_eq!(
-            line,
-            "start \"\" /wait \"C:\\Users\\lq\\AppData\\Local\\Temp\\oriel-updates\\setup.exe\" /S"
+            args[4],
+            r"C:\Users\lq\AppData\Local\Temp\oriel-updates\setup.exe"
         );
+        assert_eq!(args[5], "/S");
 
-        let msi = install_command_line("msi", r"C:\t\a.msi", r"C:\a b\oriel.exe").unwrap();
-        assert!(msi.contains("msiexec /i \"C:\\t\\a.msi\" /passive"));
-        assert!(msi.ends_with("& start \"\" \"C:\\a b\\oriel.exe\""));
-        assert!(install_command_line("zip", "a", "b").is_none());
+        let msi = install_arguments("msi", r"C:\t\a.msi", r"C:\a b\oriel.exe").unwrap();
+        assert_eq!(msi[4], "msiexec");
+        assert_eq!(msi[6], r"C:\t\a.msi");
+        assert_eq!(msi[8], "&");
+        assert_eq!(msi[11], r"C:\a b\oriel.exe");
+        assert!(install_arguments("zip", "a", "b").is_none());
     }
 }
