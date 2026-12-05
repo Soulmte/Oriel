@@ -1,4 +1,4 @@
-import { Button, ToggleButton, ToggleButtonGroup } from "@heroui/react";
+import { ToggleButton, ToggleButtonGroup } from "@heroui/react";
 import {
   SFDesktopcomputer,
   SFMoonFill,
@@ -28,6 +28,7 @@ import type {
 import { SFArrowCounterclockwise } from "sf-symbols-lib/dualtone";
 import { FontPicker } from "./FontPicker";
 import {
+  SETTINGS_BUTTON,
   SEGMENT_CLASS,
   SEGMENT_TRACK,
   SettingsPageHeader,
@@ -203,14 +204,13 @@ export function SettingsAppearance() {
               }}
             />
             {appearance.fontFamily !== "system" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 px-2 text-[11.5px] text-mac-muted"
-                onPress={() => setAppearance("fontFamily", "system")}
+              <button
+                type="button"
+                className={SETTINGS_BUTTON}
+                onClick={() => setAppearance("fontFamily", "system")}
               >
                 默认
-              </Button>
+              </button>
             )}
           </div>
         </SettingsRow>
@@ -293,18 +293,18 @@ export function SettingsAppearance() {
           title="重置布局"
           detail="侧栏与预览面板恢复默认宽度，预览面板重新打开"
         >
-          <Button size="sm" variant="secondary" onPress={resetLayout}>
-            <SFArrowCounterclockwise size={14} />
+          <button type="button" className={SETTINGS_BUTTON} onClick={resetLayout}>
+            <SFArrowCounterclockwise size={13} />
             重置
-          </Button>
+          </button>
         </SettingsRow>
         <SettingsRow
           title="视图记忆"
           detail="每个文件夹记住自己的视图、排序、分组与滚动位置，可一键清除"
         >
-          <Button size="sm" variant="ghost" onPress={forgetFolderViews}>
+          <button type="button" className={SETTINGS_BUTTON} onClick={forgetFolderViews}>
             清除记忆
-          </Button>
+          </button>
         </SettingsRow>
       </SettingsSection>
     </>

@@ -2779,7 +2779,7 @@ dependencies = [
 
 [[package]]
 name = "oriel"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "oriel-core",
  "oriel-service",
@@ -2794,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-service"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "futures-util",

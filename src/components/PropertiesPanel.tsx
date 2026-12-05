@@ -14,6 +14,7 @@ import {
 } from "../lib/format";
 import { FileIcon } from "../lib/fileIcons";
 import { PathRow } from "./PathRow";
+import { isArchivePath } from "../lib/archivePath";
 
 const BODY = "px-5 pb-0 pt-2.5";
 const FOOTER = "flex-nowrap justify-end gap-2 px-5 pb-4 pt-4";
@@ -64,6 +65,7 @@ export function PropertiesPanel({
   const entries = useExplorer((state) => state.entries);
   const results = useExplorer((state) => state.results);
   const reveal = useExplorer((state) => state.reveal);
+  const openDialog = useExplorer((state) => state.openDialog);
   const requestFolderSizes = useExplorer((state) => state.requestFolderSizes);
   const dirSize = useExplorer((state) =>
     paths.length === 1 ? state.folderSizes[paths[0]] : undefined,
@@ -246,6 +248,21 @@ export function PropertiesPanel({
                 <Row label="访问" value={formatDate(info.atimeMs)} />
               ) : null}
               {attributes && <Row label="属性" value={attributes} />}
+              {!isArchivePath(single) && (
+                <div className="flex items-center gap-3 py-1.5">
+                  <span className="shrink-0 text-[11px] text-mac-muted">权限</span>
+                  <span className="flex-1" />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDialog({ kind: "permissions", path: single })
+                    }
+                    className="rounded-[4px] text-[11.5px] text-mac-blue transition-colors hover:underline"
+                  >
+                    所有者与权限…
+                  </button>
+                </div>
+              )}
             </>
           ) : (
             <>

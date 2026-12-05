@@ -301,6 +301,16 @@ export function ContextMenuLayer() {
               onSelect: () => openDialog({ kind: "locks", path: entry.path }),
             } as MenuItem,
           ]),
+      ...(insideArchive
+        ? []
+        : [
+            {
+              id: "permissions",
+              label: "所有者与权限…",
+              icon: <ShieldCheck className="size-3.5" />,
+              onSelect: () => openDialog({ kind: "permissions", path: entry.path }),
+            } as MenuItem,
+          ]),
       ...(isNativeShellAvailable()
         ? [
             {

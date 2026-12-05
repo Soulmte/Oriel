@@ -87,6 +87,19 @@ pub fn run() {
         return;
     }
 
+    // A second launch must reach the running window. A non-elevated process
+    // cannot wake an elevated one through the single-instance plugin (UIPI), so
+    // forward first and escalate the forwarder when needed.
+    #[cfg(windows)]
+    match system::forward_to_running_instance() {
+        system::Forwarded::None => {}
+        system::Forwarded::Done => return,
+        system::Forwarded::Elevate => {
+            system::relaunch_elevated_instance();
+            return;
+        }
+    }
+
     let hidden = std::env::args().any(|arg| arg == "--hidden" || arg == "-hidden");
     let paths = startup_paths();
 

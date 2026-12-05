@@ -14,13 +14,10 @@ import { formatBytes } from "../../lib/format";
 import { Markdown } from "../../lib/markdown";
 import { assetUrls, pickPrimaryAsset } from "../../lib/update";
 import { SettingsPageHeader, SettingsRow, SettingsSection } from "./shared";
-
-const ACTION =
-  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] " +
-  "outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-mac-blue/50 " +
-  "disabled:pointer-events-none disabled:opacity-40";
-const PRIMARY = `${ACTION} bg-mac-blue text-white hover:bg-mac-blue/90`;
-const SECONDARY = `${ACTION} bg-mac-surface text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]`;
+import {
+  SETTINGS_BUTTON as SECONDARY,
+  SETTINGS_BUTTON_PRIMARY as PRIMARY,
+} from "./shared";
 
 /**
  * GitHub appends `**Full Changelog**: <url>` to every generated release. That

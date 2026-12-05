@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
   SFExclamationmarkTriangleFill,
@@ -24,6 +25,38 @@ function SkeletonGrid() {
       </div>
     </div>
   );
+}
+
+/** The placeholder has to match the view, or a list folder flashes a card grid. */
+function SkeletonList() {
+  return (
+    <div className="h-full overflow-hidden py-1">
+      {Array.from({ length: 16 }).map((_, index) => (
+        <div key={index} className="flex h-7 items-center gap-2.5 px-3">
+          <div className="size-4 shrink-0 animate-pulse rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+          <div className="h-2 w-[34%] animate-pulse rounded-full bg-black/[0.06] dark:bg-white/[0.08]" />
+          <div className="ml-auto h-2 w-16 animate-pulse rounded-full bg-black/[0.04] dark:bg-white/[0.06]" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Local folders load in a few dozen milliseconds, so the skeleton is delayed:
+ * a fast restore shows nothing at all instead of flashing placeholder cards.
+ */
+function useDelayedFlag(active: boolean, delay = 180): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setVisible(false);
+      return;
+    }
+    const timer = setTimeout(() => setVisible(true), delay);
+    return () => clearTimeout(timer);
+  }, [active, delay]);
+  return visible;
 }
 
 function CenteredState({
@@ -89,10 +122,15 @@ export function ContentArea() {
         ? `结果达到 ${SEARCH_RESULT_LIMIT.toLocaleString()} 条上限，可缩小关键词`
         : "搜索已停止，结果是停止前的部分结果";
 
+  const skeletonVisible = useDelayedFlag(
+    (!ready || loading) && entries.length === 0 && !error,
+  );
+
   if ((!ready || loading) && entries.length === 0 && !error) {
     return (
       <div className="min-h-0 flex-1 bg-mac-surface">
-        <SkeletonGrid />
+        {skeletonVisible &&
+          (view === "grid" ? <SkeletonGrid /> : <SkeletonList />)}
       </div>
     );
   }
@@ -140,7 +178,7 @@ export function ContentArea() {
     if (!results) {
       return (
         <div className="min-h-0 flex-1 bg-mac-surface">
-          <SkeletonGrid />
+          {view === "grid" ? <SkeletonGrid /> : <SkeletonList />}
         </div>
       );
     }

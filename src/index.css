@@ -462,3 +462,23 @@ html[data-motion="reduced"] *::after {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
   background: #fff;
 }
+
+/*
+ * PowerPoint preview: pptx-preview draws each slide at its own logical size and
+ * ships its own grey pager buttons. The stage hides that chrome and lets the
+ * component fit the slide, so one deck looks the same in the overlay and in the
+ * inspector.
+ */
+.pptx-stage .pptx-preview-wrapper {
+  background: transparent !important;
+  margin: 0 !important;
+  overflow: visible !important;
+}
+.pptx-stage .pptx-preview-wrapper-next,
+.pptx-stage .pptx-preview-wrapper-pagination {
+  display: none !important;
+}
+.pptx-stage .pptx-preview-slide-wrapper {
+  margin: 0 !important;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+}

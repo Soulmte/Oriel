@@ -16,39 +16,19 @@ import {
 } from "../lib/format";
 import { renderTokens, syntaxLanguage, tokenizeCode } from "../lib/codeHighlight";
 import { Markdown } from "../lib/markdown";
-
-/** Types that never carry readable text, so we skip the preview request. */
-const BINARY_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "jfif", "gif", "webp", "avif", "bmp", "ico", "heic",
-  "tif", "tiff", "psd", "ai", "eps", "fig", "sketch", "xd",
-  "mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "mpg", "mpeg",
-  "mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "wma", "aiff",
-  "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "cab", "deb", "rpm",
-  "exe", "msi", "msix", "msixbundle", "appx", "apk", "ipa", "dll", "sys",
-  "iso", "img", "vhd", "vhdx", "dmg",
-  "pdf", "doc", "dot", "rtf", "odt", "pages",
-  "xls", "xlsx", "xlsm", "xlsb", "ods", "numbers",
-  "ppt", "pps", "odp", "key",
-  "epub", "mobi", "azw", "azw3", "fb2", "djvu", "chm",
-  "ttf", "otf", "woff", "woff2", "eot",
-]);
-
-const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "webm", "mov", "mkv", "avi", "wmv", "flv"]);
-const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "wma", "aiff"]);
-/** Raster formats the browser can paint; loaded at full size for the overlay. */
-const IMAGE_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "jfif", "gif", "webp", "avif", "bmp", "ico", "heic", "tif", "tiff",
-]);
-/** Formats whose transparency reads better on a checkerboard. */
-const ALPHA_IMAGE_EXTENSIONS = new Set(["png", "webp", "gif", "avif", "svg", "ico", "tif", "tiff"]);
-
-const MAX_PREVIEW_CHARS = 20000;
-const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
-/** Zip-based Word documents rendered page-for-page; legacy .doc stays text. */
-const DOCX_EXTS = new Set(["docx", "docm", "dotx", "dotm"]);
-const OFFICE_TEXT_EXTS = new Set([
-  "docx", "docm", "dotx", "dotm", "pptx", "pptm", "ppsx", "potx",
-]);
+import {
+  ALPHA_IMAGE_EXTENSIONS,
+  AUDIO_EXTENSIONS,
+  BINARY_EXTENSIONS,
+  DOCX_EXTS,
+  IMAGE_EXTENSIONS,
+  MARKDOWN_EXTS,
+  MAX_PREVIEW_CHARS,
+  OFFICE_TEXT_EXTS,
+  PPTX_EXTS,
+  VIDEO_EXTENSIONS,
+} from "../lib/previewFormats";
+import { fitPptxStage, PPTX_MAX_BYTES, PPTX_RENDER_WIDTH, type PptxViewer } from "../lib/pptxPreview";
 
 function formatDuration(seconds: number): string {
   const total = Math.round(seconds);
@@ -111,23 +91,33 @@ export function QuickLook() {
   const [docxLoading, setDocxLoading] = useState(false);
   const [docxReady, setDocxReady] = useState(false);
   const [docxFailed, setDocxFailed] = useState(false);
+  const [pptxLoading, setPptxLoading] = useState(false);
+  const [pptxReady, setPptxReady] = useState(false);
+  const [pptxFailed, setPptxFailed] = useState(false);
+  const [pptxPage, setPptxPage] = useState(0);
+  const [pptxCount, setPptxCount] = useState(0);
   const [duration, setDuration] = useState<number | null>(null);
   const [mediaFailed, setMediaFailed] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [previewIcon, setPreviewIcon] = useState<string | null>(null);
   const docxScrollRef = useRef<HTMLDivElement | null>(null);
   const docxStageRef = useRef<HTMLDivElement | null>(null);
+  const pptxScrollRef = useRef<HTMLDivElement | null>(null);
+  const pptxStageRef = useRef<HTMLDivElement | null>(null);
+  const pptxViewerRef = useRef<PptxViewer | null>(null);
 
   const entryPath = entry?.path ?? "";
   const entryExt = entry?.ext ?? "";
   const isDirectory = entry?.kind === "directory";
   const isDocx = DOCX_EXTS.has(entryExt);
+  const isPptx = PPTX_EXTS.has(entryExt);
+  const pptxTooLarge = isPptx && (entry?.size ?? 0) > PPTX_MAX_BYTES;
   const isVideo = VIDEO_EXTENSIONS.has(entryExt);
   const isAudio = AUDIO_EXTENSIONS.has(entryExt);
   const isPdf = entryExt === "pdf";
   const isSvg = entryExt === "svg";
   const isImage = IMAGE_EXTENSIONS.has(entryExt);
-  const skipText = !entry || isDirectory || BINARY_EXTENSIONS.has(entryExt);
+  const skipText = !entry || isDirectory || isPptx || BINARY_EXTENSIONS.has(entryExt);
   const archiveNode = isArchivePath(entryPath);
   const archiveFile =
     Boolean(entry) && !isDirectory && !archiveNode && isBrowsableArchive(entryExt);
@@ -264,6 +254,79 @@ export function QuickLook() {
     observer.observe(scroll);
     return () => observer.disconnect();
   }, [docxReady, fitDocx]);
+
+  // Presentations render slide-by-slide: the deck is parsed once with `load`,
+  // then only the current page is painted, so a huge deck still opens fast.
+  useEffect(() => {
+    setPptxReady(false);
+    setPptxFailed(false);
+    setPptxPage(0);
+    setPptxCount(0);
+    pptxViewerRef.current = null;
+    const node = pptxStageRef.current;
+    if (!active || !entryPath || !isPptx || pptxTooLarge || !node) {
+      setPptxLoading(false);
+      node?.replaceChildren();
+      return;
+    }
+    let cancelled = false;
+    node.replaceChildren();
+    setPptxLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch(api.mediaUrl(entryPath));
+        if (!response.ok) throw new Error("read failed");
+        const buffer = await response.arrayBuffer();
+        const { init } = await import("pptx-preview");
+        if (cancelled || node !== pptxStageRef.current) return;
+        const viewer = init(node, { width: PPTX_RENDER_WIDTH });
+        pptxViewerRef.current = viewer;
+        await viewer.load(buffer);
+        if (cancelled || node !== pptxStageRef.current) return;
+        viewer.renderSingleSlide(0);
+        setPptxCount(viewer.slideCount);
+        setPptxPage(0);
+        setPptxReady(true);
+        requestAnimationFrame(() => {
+          const scroll = pptxScrollRef.current;
+          if (scroll && node === pptxStageRef.current) {
+            fitPptxStage(scroll, node);
+          }
+        });
+      } catch {
+        if (!cancelled) setPptxFailed(true);
+      } finally {
+        if (!cancelled) setPptxLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      pptxViewerRef.current?.destroy();
+      pptxViewerRef.current = null;
+      node.replaceChildren();
+    };
+  }, [active, entryPath, isPptx, pptxTooLarge]);
+
+  useEffect(() => {
+    if (!pptxReady) return;
+    const scroll = pptxScrollRef.current;
+    const stage = pptxStageRef.current;
+    if (!scroll || !stage) return;
+    fitPptxStage(scroll, stage);
+    const observer = new ResizeObserver(() => fitPptxStage(scroll, stage));
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [pptxReady]);
+
+  const stepPptx = useCallback((delta: number) => {
+    const viewer = pptxViewerRef.current;
+    if (!viewer) return;
+    const last = Math.max(0, viewer.slideCount - 1);
+    const next = Math.min(Math.max(viewer.currentIndex + delta, 0), last);
+    if (next === viewer.currentIndex) return;
+    viewer.renderSingleSlide(next);
+    setPptxPage(next);
+  }, []);
 
   const openedAtRef = useRef(0);
   const close = useCallback(() => {
@@ -410,6 +473,7 @@ export function QuickLook() {
   }
   if (duration !== null && Number.isFinite(duration)) facts.push(formatDuration(duration));
   if (info?.pdf?.pages) facts.push(`${info.pdf.pages} 页`);
+  if (pptxCount > 0) facts.push(`${pptxCount} 页`);
   if (text?.truncated || previewText.length > MAX_PREVIEW_CHARS) {
     facts.push(`仅显示前 ${MAX_PREVIEW_CHARS.toLocaleString("zh-CN")} 个字符`);
   }
@@ -494,6 +558,68 @@ export function QuickLook() {
               正在渲染 Word 文档…
             </div>
           )}
+        </div>
+      );
+    }
+    if (pptxTooLarge) {
+      return (
+        <div className="flex flex-col items-center gap-3 px-10 py-8">
+          <FileIcon entry={entry} size={104} shellIcon={previewShellIcon} />
+          <span className="text-[12px] text-white/50">
+            演示文稿超过 200 MB，已跳过预览 · 按 Enter 用默认应用打开
+          </span>
+        </div>
+      );
+    }
+    if (isPptx && !pptxFailed) {
+      return (
+        <div className="relative h-[70vh] w-[min(880px,86vw)] overflow-hidden rounded-[8px] bg-[#141416] text-left">
+          <div
+            ref={pptxScrollRef}
+            className="absolute inset-0 flex items-center justify-center overflow-hidden p-3"
+          >
+            <div ref={pptxStageRef} className="pptx-stage" />
+          </div>
+          {(pptxLoading || !pptxReady) && (
+            <div className="absolute inset-0 grid place-items-center bg-[#141416]/85 text-[12px] text-white/55">
+              正在渲染演示文稿…
+            </div>
+          )}
+          {pptxReady && pptxCount > 1 && (
+            <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/10 bg-black/55 px-1.5 py-1 backdrop-blur-sm">
+              <button
+                type="button"
+                aria-label="上一页幻灯片"
+                disabled={pptxPage <= 0}
+                onClick={() => stepPptx(-1)}
+                className={NAV_BUTTON}
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <span className="min-w-[44px] text-center text-[10.5px] tabular-nums text-white/60">
+                {pptxPage + 1} / {pptxCount}
+              </span>
+              <button
+                type="button"
+                aria-label="下一页幻灯片"
+                disabled={pptxPage >= pptxCount - 1}
+                onClick={() => stepPptx(1)}
+                className={NAV_BUTTON}
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    if (isPptx) {
+      return (
+        <div className="flex flex-col items-center gap-3 px-10 py-8">
+          <FileIcon entry={entry} size={104} shellIcon={previewShellIcon} />
+          <span className="text-[12px] text-white/50">
+            无法渲染这个演示文稿 · 按 Enter 用默认应用打开
+          </span>
         </div>
       );
     }

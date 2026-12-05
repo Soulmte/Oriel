@@ -95,6 +95,7 @@ export type DialogState =
   | { kind: "confirm-close-tab"; tabId: string; message: string }
   | { kind: "properties"; paths: string[] }
   | { kind: "locks"; path: string }
+  | { kind: "permissions"; path: string }
   | {
       kind: "conflict";
       action: TransferKind;

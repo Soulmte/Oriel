@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { EntryDto, FileInfoDto } from "@oriel/shared";
+import type { EntryDto, FileInfoDto, PreviewResponse } from "@oriel/shared";
 import { clsx } from "clsx";
 import {
   SFArrowDownRightAndArrowUpLeft,
   SFArrowUpLeftAndArrowDownRight,
+  SFChevronLeft,
   SFChevronRight,
   SFEye,
   SFFolderFill,
@@ -21,6 +22,20 @@ import {
   formatDate,
   parentPath,
 } from "../lib/format";
+import { Markdown } from "../lib/markdown";
+import {
+  ALPHA_IMAGE_EXTENSIONS,
+  ANIMATED_IMAGE_EXTENSIONS,
+  AUDIO_EXTENSIONS,
+  BINARY_EXTENSIONS,
+  DOCX_EXTS,
+  MARKDOWN_EXTS,
+  MAX_PREVIEW_CHARS,
+  OFFICE_TEXT_EXTS,
+  PPTX_EXTS,
+  VIDEO_EXTENSIONS,
+} from "../lib/previewFormats";
+import { fitPptxStage, PPTX_MAX_BYTES, PPTX_RENDER_WIDTH, type PptxViewer } from "../lib/pptxPreview";
 
 /** Entries listed under 内容 / 归档内容. */
 const CHILD_LIMIT = 10;
@@ -46,6 +61,15 @@ function readWidth(): number {
   } catch {
     return 300;
   }
+}
+
+function formatDuration(seconds: number): string {
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
 function InfoRow({
@@ -88,9 +112,9 @@ function SectionTitle({ label, hint }: { label: string; hint?: string }) {
 }
 
 /**
- * Right-edge inspector: metadata, folder contents and multi-selection totals.
- * The actual file preview lives in the Quick Look overlay (`QuickLook`), which
- * Space opens on top of the listing.
+ * Right-edge inspector: a compact preview plus metadata, folder contents and
+ * multi-selection totals. Space still opens the larger Quick Look overlay, so
+ * the same item can be inspected in place or blown up on demand.
  */
 export function PreviewPanel() {
   const open = useExplorer((state) => state.previewOpen);
@@ -128,6 +152,24 @@ export function PreviewPanel() {
   const [childCount, setChildCount] = useState(0);
   /** 256 px shell icon for the header; the listing only caches 64 px. */
   const [previewIcon, setPreviewIcon] = useState<string | null>(null);
+  const [text, setText] = useState<PreviewResponse | null>(null);
+  const [textLoading, setTextLoading] = useState(false);
+  const [docxLoading, setDocxLoading] = useState(false);
+  const [docxReady, setDocxReady] = useState(false);
+  const [docxFailed, setDocxFailed] = useState(false);
+  const [pptxLoading, setPptxLoading] = useState(false);
+  const [pptxReady, setPptxReady] = useState(false);
+  const [pptxFailed, setPptxFailed] = useState(false);
+  const [pptxPage, setPptxPage] = useState(0);
+  const [pptxCount, setPptxCount] = useState(0);
+  const [duration, setDuration] = useState<number | null>(null);
+  const [mediaFailed, setMediaFailed] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const docxScrollRef = useRef<HTMLDivElement | null>(null);
+  const docxStageRef = useRef<HTMLDivElement | null>(null);
+  const pptxScrollRef = useRef<HTMLDivElement | null>(null);
+  const pptxStageRef = useRef<HTMLDivElement | null>(null);
+  const pptxViewerRef = useRef<PptxViewer | null>(null);
 
   const sourceEntries = useMemo(
     () => (query.trim() && results ? results : entries),
@@ -155,6 +197,17 @@ export function PreviewPanel() {
   const shellIcon = entry ? shellIcons[entry.path] : undefined;
   const entryExt = entry?.ext ?? "";
   const isDirectory = entry?.kind === "directory";
+  const isDocx = DOCX_EXTS.has(entryExt);
+  const isPptx = PPTX_EXTS.has(entryExt);
+  const pptxTooLarge = isPptx && (entry?.size ?? 0) > PPTX_MAX_BYTES;
+  const isVideo = VIDEO_EXTENSIONS.has(entryExt);
+  const isAudio = AUDIO_EXTENSIONS.has(entryExt);
+  // WebView2 ships the Chromium PDF viewer, so a PDF only needs a URL.
+  const isPdf = entryExt === "pdf";
+  // SVG is rendered by the browser itself, no rasterising needed.
+  const isSvg = entryExt === "svg";
+  const skipText =
+    !entry || isDirectory || isPptx || BINARY_EXTENSIONS.has(entryExt);
 
   const dirSize = useExplorer((state) =>
     entryPath ? state.folderSizes[entryPath] : undefined,
@@ -239,6 +292,177 @@ export function PreviewPanel() {
     };
   }, [open, entryPath, listable, archiveFile]);
 
+  // Reset per-selection view state.
+  useEffect(() => {
+    setMediaFailed(false);
+    setImageFailed(false);
+    setDuration(null);
+  }, [entryPath, entryExt]);
+
+  // Text preview.
+  useEffect(() => {
+    setText(null);
+    if (!open || !entryPath || skipText) {
+      setTextLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setTextLoading(true);
+    api
+      .preview(entryPath)
+      .then((response) => {
+        if (!cancelled) setText(response);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setTextLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, entryPath, skipText]);
+
+  // Word documents render page-for-page with their own layout; docx-preview is
+  // imported lazily so the bundle stays small.
+  useEffect(() => {
+    setDocxReady(false);
+    setDocxFailed(false);
+    const node = docxStageRef.current;
+    if (!open || !entryPath || !isDocx || !node) {
+      setDocxLoading(false);
+      node?.replaceChildren();
+      return;
+    }
+    let cancelled = false;
+    node.replaceChildren();
+    setDocxLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch(api.mediaUrl(entryPath));
+        if (!response.ok) throw new Error("read failed");
+        const blob = await response.blob();
+        const { renderAsync } = await import("docx-preview");
+        if (cancelled) return;
+        await renderAsync(blob, node, undefined, {
+          className: "docx",
+          inWrapper: true,
+          breakPages: true,
+          ignoreLastRenderedPageBreak: true,
+          renderHeaders: true,
+          renderFooters: true,
+          useBase64URL: true,
+        });
+        if (cancelled || node !== docxStageRef.current) return;
+        setDocxReady(true);
+      } catch {
+        if (!cancelled) setDocxFailed(true);
+      } finally {
+        if (!cancelled) setDocxLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      node.replaceChildren();
+    };
+  }, [open, entryPath, isDocx]);
+
+  /** Shrink the rendered page to the panel width; the document keeps its ratio. */
+  const fitDocx = useCallback(() => {
+    const scroll = docxScrollRef.current;
+    const stage = docxStageRef.current;
+    if (!scroll || !stage) return;
+    const wrapper = stage.querySelector<HTMLElement>(".docx-wrapper");
+    if (!wrapper) return;
+    wrapper.style.zoom = "1";
+    const natural = wrapper.scrollWidth || wrapper.offsetWidth;
+    if (!natural) return;
+    const available = scroll.clientWidth - 8;
+    const zoom = Math.max(0.2, Math.min(1.3, available / natural));
+    wrapper.style.zoom = String(zoom);
+  }, []);
+
+  useEffect(() => {
+    if (!docxReady) return;
+    fitDocx();
+    const scroll = docxScrollRef.current;
+    if (!scroll) return;
+    const observer = new ResizeObserver(() => fitDocx());
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [docxReady, fitDocx]);
+
+  // Presentations are parsed once and painted one page at a time; see QuickLook.
+  useEffect(() => {
+    setPptxReady(false);
+    setPptxFailed(false);
+    setPptxPage(0);
+    setPptxCount(0);
+    pptxViewerRef.current = null;
+    const node = pptxStageRef.current;
+    if (!open || !entryPath || !isPptx || pptxTooLarge || !node) {
+      setPptxLoading(false);
+      node?.replaceChildren();
+      return;
+    }
+    let cancelled = false;
+    node.replaceChildren();
+    setPptxLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch(api.mediaUrl(entryPath));
+        if (!response.ok) throw new Error("read failed");
+        const buffer = await response.arrayBuffer();
+        const { init } = await import("pptx-preview");
+        if (cancelled || node !== pptxStageRef.current) return;
+        const viewer = init(node, { width: PPTX_RENDER_WIDTH });
+        pptxViewerRef.current = viewer;
+        await viewer.load(buffer);
+        if (cancelled || node !== pptxStageRef.current) return;
+        viewer.renderSingleSlide(0);
+        setPptxCount(viewer.slideCount);
+        setPptxPage(0);
+        setPptxReady(true);
+        requestAnimationFrame(() => {
+          const scroll = pptxScrollRef.current;
+          if (scroll && node === pptxStageRef.current) {
+            fitPptxStage(scroll, node, 16);
+          }
+        });
+      } catch {
+        if (!cancelled) setPptxFailed(true);
+      } finally {
+        if (!cancelled) setPptxLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      pptxViewerRef.current?.destroy();
+      pptxViewerRef.current = null;
+      node.replaceChildren();
+    };
+  }, [open, entryPath, isPptx, pptxTooLarge]);
+
+  useEffect(() => {
+    if (!pptxReady) return;
+    const scroll = pptxScrollRef.current;
+    const stage = pptxStageRef.current;
+    if (!scroll || !stage) return;
+    fitPptxStage(scroll, stage, 16);
+    const observer = new ResizeObserver(() => fitPptxStage(scroll, stage, 16));
+    observer.observe(scroll);
+    return () => observer.disconnect();
+  }, [pptxReady]);
+
+  const stepPptx = useCallback((delta: number) => {
+    const viewer = pptxViewerRef.current;
+    if (!viewer) return;
+    const last = Math.max(0, viewer.slideCount - 1);
+    const next = Math.min(Math.max(viewer.currentIndex + delta, 0), last);
+    if (next === viewer.currentIndex) return;
+    viewer.renderSingleSlide(next);
+    setPptxPage(next);
+  }, []);
+
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     dragRef.current = { startX: event.clientX, startWidth: width };
@@ -265,6 +489,76 @@ export function PreviewPanel() {
   if (!open) return null;
 
   const previewShellIcon = previewIcon ?? shellIcon;
+
+  const thumbnail = entry ? thumbnailFor(entry, 512) : undefined;
+  // GIF/APNG/animated WebP must load the original file: the server thumbnail is
+  // a single still frame, which is why the preview looked frozen.
+  const animatedUrl =
+    entry && ANIMATED_IMAGE_EXTENSIONS.has(entryExt)
+      ? api.mediaUrl(entry.path)
+      : null;
+  const imageSource = animatedUrl ?? thumbnail;
+  const mediaUrl =
+    entry && (isVideo || isAudio || isSvg) ? api.mediaUrl(entry.path) : null;
+  const pdfUrl = entry && isPdf ? api.mediaUrl(entry.path) : null;
+
+  const isMarkdown = Boolean(text?.ext && MARKDOWN_EXTS.has(text.ext.toLowerCase()));
+  const isOfficeText = Boolean(text?.ext && OFFICE_TEXT_EXTS.has(text.ext.toLowerCase()));
+  /** Code-ish previews keep a monospace face; prose and office text do not. */
+  const textIsCode = !isMarkdown && !isOfficeText;
+  const previewText = text?.content ?? "";
+  const shownText = previewText.slice(0, MAX_PREVIEW_CHARS);
+
+  /**
+   * An SVG that declares `width="100%" height="100%"` has no intrinsic size, so
+   * an <img> lays it out at 0×0. Derive a box from the viewBox (or an absolute
+   * width/height) and let it shrink to the panel width.
+   */
+  const svgFrame = (() => {
+    if (!isSvg) return null;
+    const source = previewText;
+    const view = /viewBox\s*=\s*["']([^"']+)["']/i.exec(source)?.[1];
+    const root = /<svg\b[^>]*>/i.exec(source)?.[0] ?? "";
+    const widthAttr = /(?:^|\s)width\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(root)?.[1];
+    const heightAttr = /(?:^|\s)height\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(root)?.[1];
+
+    let ratioWidth = 4;
+    let ratioHeight = 3;
+    if (view) {
+      const parts = view.split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && (parts[2] ?? 0) > 0 && (parts[3] ?? 0) > 0) {
+        ratioWidth = parts[2] as number;
+        ratioHeight = parts[3] as number;
+      }
+    } else if (widthAttr && heightAttr) {
+      ratioWidth = Number(widthAttr);
+      ratioHeight = Number(heightAttr);
+    }
+    if (!(ratioWidth > 0) || !(ratioHeight > 0)) {
+      ratioWidth = 4;
+      ratioHeight = 3;
+    }
+
+    const available = Math.max(120, width - 32);
+    const naturalWidth = widthAttr ? Number(widthAttr) : 0;
+    let frameWidth =
+      naturalWidth > 0 && naturalWidth < available ? naturalWidth : available;
+    let frameHeight = frameWidth * (ratioHeight / ratioWidth);
+    if (frameHeight > 240) {
+      frameHeight = 240;
+      frameWidth = frameHeight * (ratioWidth / ratioHeight);
+    }
+    return { width: Math.round(frameWidth), height: Math.round(frameHeight) };
+  })();
+
+  const checkerboard = entryExt ? ALPHA_IMAGE_EXTENSIONS.has(entryExt) : false;
+  const imageStyle = checkerboard
+    ? {
+        backgroundImage:
+          "repeating-conic-gradient(rgba(0,0,0,0.05) 0% 25%, transparent 0% 50%)",
+        backgroundSize: "14px 14px",
+      }
+    : undefined;
 
   const sizeLabel = (() => {
     if (!entry) return "—";
@@ -457,27 +751,190 @@ export function PreviewPanel() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="shrink-0 px-4 pb-3 pt-4">
-            <div className="flex items-start gap-3">
-              <FileIcon
-                entry={entry}
-                size={52}
-                shellIcon={previewShellIcon}
-                thumbnailUrl={thumbnailFor(entry, 160)}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="break-words text-[13px] font-medium leading-5 text-mac-text">
-                  {entry.name}
+            <div className="grid min-h-[110px] place-items-center">
+              {isPdf && pdfUrl && !mediaFailed ? (
+                <iframe
+                  key={pdfUrl}
+                  src={pdfUrl}
+                  title={entry.name}
+                  onError={() => setMediaFailed(true)}
+                  className="h-[200px] w-full rounded-md border border-mac-line bg-white"
+                />
+              ) : isVideo && mediaUrl && !mediaFailed ? (
+                <video
+                  src={mediaUrl}
+                  controls
+                  preload="metadata"
+                  onLoadedMetadata={(event) =>
+                    setDuration(event.currentTarget.duration)
+                  }
+                  onError={() => setMediaFailed(true)}
+                  className="max-h-[200px] w-full rounded-md bg-black/40"
+                />
+              ) : isAudio && mediaUrl && !mediaFailed ? (
+                <div className="flex w-full flex-col items-center gap-3">
+                  <FileIcon entry={entry} size={56} shellIcon={previewShellIcon} />
+                  <audio
+                    src={mediaUrl}
+                    controls
+                    preload="metadata"
+                    onLoadedMetadata={(event) =>
+                      setDuration(event.currentTarget.duration)
+                    }
+                    onError={() => setMediaFailed(true)}
+                    className="w-full"
+                  />
                 </div>
-                <div className="mt-0.5 text-[11px] text-mac-muted">{subtitle}</div>
+              ) : isSvg && mediaUrl && svgFrame && !imageFailed ? (
                 <button
                   type="button"
-                  onClick={() => setQuickLookOpen(true)}
-                  className="mt-1.5 inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-mac-blue transition-colors hover:bg-mac-blue/10"
+                  title="双击用默认应用打开"
+                  onDoubleClick={() => void openEntry(entry)}
+                  className="grid max-w-full place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50"
                 >
-                  <SFEye size={11} />
-                  快速预览
+                  <img
+                    src={mediaUrl}
+                    alt=""
+                    width={svgFrame.width}
+                    height={svgFrame.height}
+                    draggable={false}
+                    onError={() => setImageFailed(true)}
+                    className="max-w-full rounded-md object-contain"
+                    style={{
+                      width: svgFrame.width,
+                      height: svgFrame.height,
+                      ...imageStyle,
+                    }}
+                  />
                 </button>
-              </div>
+              ) : imageSource && !imageFailed ? (
+                <button
+                  type="button"
+                  title="双击用默认应用打开"
+                  onDoubleClick={() => void openEntry(entry)}
+                  className="grid max-w-full place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50"
+                >
+                  <img
+                    src={imageSource}
+                    alt=""
+                    draggable={false}
+                    onError={() => setImageFailed(true)}
+                    className="max-h-[200px] w-auto max-w-full rounded-md object-contain"
+                    style={imageStyle}
+                  />
+                </button>
+              ) : isDocx && !docxFailed ? (
+                <div className="relative h-[200px] w-full overflow-hidden rounded-md border border-mac-line bg-[#e9e9ec] text-left shadow-sm">
+                  <div ref={docxScrollRef} className="absolute inset-0 overflow-auto p-2">
+                    <div ref={docxStageRef} className="docx-stage" />
+                  </div>
+                  {(docxLoading || !docxReady) && (
+                    <div className="absolute inset-0 grid place-items-center bg-[#e9e9ec]/80 text-[11.5px] text-[#6b6b70]">
+                      正在渲染 Word 文档…
+                    </div>
+                  )}
+                </div>
+              ) : pptxTooLarge ? (
+                <div className="flex h-[200px] w-full flex-col items-center justify-center gap-2 rounded-md border border-mac-line bg-mac-surface px-4 text-center shadow-sm">
+                  <FileIcon entry={entry} size={44} />
+                  <span className="text-[11px] leading-4 text-mac-muted">
+                    文件超过 200 MB，已跳过预览
+                    <br />
+                    双击用默认应用打开
+                  </span>
+                </div>
+              ) : isPptx && !pptxFailed ? (
+                <div className="relative h-[200px] w-full overflow-hidden rounded-md border border-mac-line bg-[#ececef] text-left shadow-sm dark:bg-[#1b1b1e]">
+                  <div
+                    ref={pptxScrollRef}
+                    className="absolute inset-0 flex items-center justify-center overflow-hidden p-2"
+                  >
+                    <div ref={pptxStageRef} className="pptx-stage" />
+                  </div>
+                  {(pptxLoading || !pptxReady) && (
+                    <div className="absolute inset-0 grid place-items-center bg-[#ececef]/85 text-[11.5px] text-mac-muted dark:bg-[#1b1b1e]/85">
+                      正在渲染演示文稿…
+                    </div>
+                  )}
+                  {pptxReady && pptxCount > 1 && (
+                    <div className="absolute bottom-1.5 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-mac-line bg-mac-surface/90 px-1 py-0.5 shadow-sm backdrop-blur-sm">
+                      <button
+                        type="button"
+                        aria-label="上一页幻灯片"
+                        disabled={pptxPage <= 0}
+                        onClick={() => stepPptx(-1)}
+                        className="grid size-5 place-items-center rounded-[5px] text-mac-muted transition-colors hover:bg-black/[0.06] disabled:opacity-30 dark:hover:bg-white/[0.08]"
+                      >
+                        <SFChevronLeft size={9} />
+                      </button>
+                      <span className="min-w-[34px] text-center text-[10px] tabular-nums text-mac-muted">
+                        {pptxPage + 1} / {pptxCount}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="下一页幻灯片"
+                        disabled={pptxPage >= pptxCount - 1}
+                        onClick={() => stepPptx(1)}
+                        className="grid size-5 place-items-center rounded-[5px] text-mac-muted transition-colors hover:bg-black/[0.06] disabled:opacity-30 dark:hover:bg-white/[0.08]"
+                      >
+                        <SFChevronRight size={9} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : isPptx ? (
+                <div className="flex h-[200px] w-full flex-col items-center justify-center gap-2 rounded-md border border-mac-line bg-mac-surface px-4 text-center shadow-sm">
+                  <FileIcon entry={entry} size={44} />
+                  <span className="text-[11px] leading-4 text-mac-muted">
+                    无法渲染这个演示文稿
+                    <br />
+                    双击用默认应用打开
+                  </span>
+                </div>
+              ) : textLoading ? (
+                <div className="flex h-[160px] w-full items-center justify-center rounded-md border border-mac-line bg-white/60 text-[11.5px] text-mac-muted dark:bg-white/[0.04]">
+                  正在读取内容…
+                </div>
+              ) : previewText ? (
+                <div className="max-h-[200px] w-full select-text overflow-auto rounded-md border border-mac-line bg-mac-surface px-3.5 py-3 text-left shadow-sm">
+                  {isMarkdown ? (
+                    <div className="text-[11.5px] leading-6 text-mac-text">
+                      <Markdown text={shownText} />
+                    </div>
+                  ) : (
+                    <pre
+                      className={clsx(
+                        "whitespace-pre-wrap break-words text-mac-text",
+                        textIsCode
+                          ? "font-mono text-[11px] leading-5"
+                          : "font-sans text-[11.5px] leading-6",
+                      )}
+                    >
+                      {shownText}
+                    </pre>
+                  )}
+                </div>
+              ) : isDirectory ? (
+                <SFFolderFill size={96} className="text-[var(--folder-tint)]" />
+              ) : (
+                <FileIcon entry={entry} size={96} shellIcon={previewShellIcon} />
+              )}
+            </div>
+
+            <div className="mt-2 w-full break-words px-1 text-[13px] font-medium leading-5 text-mac-text">
+              {entry.name}
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 px-1">
+              <span className="min-w-0 flex-1 truncate text-[11px] text-mac-muted">
+                {subtitle}
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuickLookOpen(true)}
+                className="shrink-0 rounded-[4px] px-1 py-0.5 text-[11px] text-mac-blue transition-colors hover:bg-mac-blue/10"
+              >
+                快速预览
+              </button>
             </div>
           </div>
 
@@ -524,6 +981,9 @@ export function PreviewPanel() {
               )}
               {info?.pdf?.pages && (
                 <InfoRow label="页数" value={`${info.pdf.pages} 页`} />
+              )}
+              {duration !== null && Number.isFinite(duration) && (
+                <InfoRow label="时长" value={formatDuration(duration)} />
               )}
               {info?.readonly && <InfoRow label="属性" value="只读" />}
               {info?.isLink && <InfoRow label="属性" value="链接" />}

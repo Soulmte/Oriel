@@ -21,6 +21,7 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
+  SETTINGS_BUTTON,
   SEGMENT_CLASS,
   SEGMENT_TRACK,
 } from "./shared";
@@ -295,7 +296,7 @@ export function SettingsSystem() {
             type="button"
             disabled={cacheBusy || (cache?.count ?? 0) === 0}
             onClick={() => void clearCache()}
-            className="h-7 rounded-[6px] bg-mac-surface px-2.5 text-[12px] text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:hover:bg-white/[0.08]"
+            className={SETTINGS_BUTTON}
           >
             清理
           </button>
@@ -306,7 +307,7 @@ export function SettingsSystem() {
             type="button"
             disabled={!native}
             onClick={() => void openLogFolder()}
-            className="h-7 rounded-[6px] bg-mac-surface px-2.5 text-[12px] text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:hover:bg-white/[0.08]"
+            className={SETTINGS_BUTTON}
           >
             打开
           </button>
@@ -314,13 +315,13 @@ export function SettingsSystem() {
 
         <SettingsRow
           title="以管理员身份重启"
-          detail="处理系统级目录或卸载残留时需要更高权限"
+          detail="处理系统级目录或卸载残留时需要更高权限；以管理员运行期间，Windows 会阻止从资源管理器拖入文件"
         >
           <button
             type="button"
             disabled={!native}
             onClick={() => void relaunchElevated()}
-            className="h-7 rounded-[6px] bg-mac-surface px-2.5 text-[12px] text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:hover:bg-white/[0.08]"
+            className={SETTINGS_BUTTON}
           >
             重启并提权
           </button>

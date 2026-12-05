@@ -649,3 +649,57 @@ pub async fn events(
 
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
 }
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AclBody {
+    pub path: Option<String>,
+    pub trustee: Option<String>,
+    /// `read` / `write` / `modify` / `full`.
+    pub rights: Option<String>,
+    pub recursive: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AclPathBody {
+    pub path: Option<String>,
+    pub recursive: Option<bool>,
+}
+
+fn acl_path(value: Option<String>) -> ApiResult<String> {
+    Ok(paths::normalize_path(value.as_deref())?)
+}
+
+/// Owner, group and DACL entries for the properties sheet.
+pub async fn acl(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
+    let path = target_of(&query)?;
+    let result = blocking(move || oriel_core::acl::info(&path)).await??;
+    Ok(Json(json!(result)))
+}
+
+pub async fn acl_grant(Json(body): Json<AclBody>) -> ApiResult<Json<Value>> {
+    let path = acl_path(body.path)?;
+    let trustee = body.trustee.unwrap_or_default();
+    let rights = body.rights.unwrap_or_else(|| "read".to_string());
+    let recursive = body.recursive.unwrap_or(false);
+    let result =
+        blocking(move || oriel_core::acl::grant(&path, &trustee, &rights, recursive)).await??;
+    Ok(Json(json!(result)))
+}
+
+pub async fn acl_revoke(Json(body): Json<AclBody>) -> ApiResult<Json<Value>> {
+    let path = acl_path(body.path)?;
+    let trustee = body.trustee.unwrap_or_default();
+    let recursive = body.recursive.unwrap_or(false);
+    let result =
+        blocking(move || oriel_core::acl::revoke(&path, &trustee, recursive)).await??;
+    Ok(Json(json!(result)))
+}
+
+pub async fn acl_owner(Json(body): Json<AclPathBody>) -> ApiResult<Json<Value>> {
+    let path = acl_path(body.path)?;
+    let recursive = body.recursive.unwrap_or(false);
+    let result = blocking(move || oriel_core::acl::take_owner(&path, recursive)).await??;
+    Ok(Json(json!(result)))
+}

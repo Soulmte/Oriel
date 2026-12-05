@@ -38,6 +38,28 @@ const API_TOKEN = ((import.meta.env.VITE_API_TOKEN as string | undefined) ?? "")
 
 export const API_BASE_URL = BASE_URL;
 
+/** File/folder access control, as shown by the properties sheet. */
+export interface AclEntryDto {
+  trustee: string;
+  allow: boolean;
+  /** Human readable rights (`完全控制`, `修改`, …) or a hex mask. */
+  rights: string;
+  mask: number;
+  inherited: boolean;
+  inheritOnly: boolean;
+}
+
+export interface AclInfoDto {
+  owner: string;
+  group: string;
+  elevated: boolean;
+  currentUser: string;
+  directory: boolean;
+  entries: AclEntryDto[];
+}
+
+export type AclRights = "read" | "write" | "modify" | "full";
+
 export class ApiRequestError extends Error {
   readonly code: string;
   readonly status: number;
@@ -187,6 +209,22 @@ export const api = {
     post<{ entries: EntryDto[] }>("/fs/entries", { path, names }),
 
   info: (path: string) => request<FileInfoDto>(`/fs/info${query({ path })}`),
+
+  /** Owner and DACL entries for the permissions sheet. */
+  acl: (path: string) => request<AclInfoDto>(`/fs/acl${query({ path })}`),
+
+  grantAcl: (
+    path: string,
+    trustee: string,
+    rights: AclRights,
+    recursive: boolean,
+  ) => post<AclInfoDto>("/fs/acl/grant", { path, trustee, rights, recursive }),
+
+  revokeAcl: (path: string, trustee: string, recursive: boolean) =>
+    post<AclInfoDto>("/fs/acl/revoke", { path, trustee, recursive }),
+
+  takeAclOwner: (path: string, recursive: boolean) =>
+    post<AclInfoDto>("/fs/acl/owner", { path, recursive }),
 
   directorySize: (path: string) =>
     request<DirectorySizeDto>(`/fs/size${query({ path })}`),
@@ -361,7 +399,14 @@ export const api = {
 };
 
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiRequestError) return error.message;
+  if (error instanceof ApiRequestError) {
+    // A protected folder or a system-owned file: tell the user how to get past
+    // it instead of repeating the raw “access denied”.
+    if (error.code === "PERMISSION_DENIED") {
+      return `${error.message}。可以到「设置 → 系统 → 以管理员身份重启」后再试`;
+    }
+    return error.message;
+  }
   if (error instanceof Error) return error.message;
   return String(error);
 }

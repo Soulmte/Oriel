@@ -5,6 +5,7 @@
 //! carries the attributes. The service layer (`oriel-service`) turns these into
 //! HTTP routes, and the Tauri shell only starts that service.
 
+pub mod acl;
 pub mod apps;
 pub mod clipboard;
 pub mod cleanup;

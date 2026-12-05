@@ -461,6 +461,178 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/* ------------------------------------------------------- single instance */
+
+/// Mirrors the identifier in `tauri.conf.json`; the single-instance plugin
+/// derives its mutex and hidden-window names from it.
+const APP_IDENTIFIER: &str = "com.oriel.app";
+
+pub enum Forwarded {
+    /// No running instance: continue starting Tauri.
+    None,
+    /// The running instance received the launch (or must be left alone).
+    Done,
+    /// Another, elevated instance exists that this process cannot message.
+    Elevate,
+}
+
+/// A second launch has to reach the running window. The plugin sends
+/// `WM_COPYDATA` to a hidden window, but Windows blocks that from a lower
+/// integrity level (UIPI): clicking the shortcut while an elevated Oriel was
+/// hidden to the tray silently did nothing. Forward here first; when the
+/// running instance is elevated, relaunch this process with `runas` so the
+/// message is allowed through.
+#[cfg(windows)]
+pub fn forward_to_running_instance() -> Forwarded {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows::Win32::System::Threading::{
+        OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId,
+        SendMessageTimeoutW, SMTO_NORMAL, WM_COPYDATA,
+    };
+
+    let mutex_name = wide(&format!("{APP_IDENTIFIER}-sim"));
+    let class_name = wide(&format!("{APP_IDENTIFIER}-sic"));
+    let window_name = wide(&format!("{APP_IDENTIFIER}-siw"));
+
+    let Ok(mutex) = (unsafe {
+        OpenMutexW(
+            SYNCHRONIZATION_ACCESS_RIGHTS(0x0010_0000),
+            false,
+            PCWSTR(mutex_name.as_ptr()),
+        )
+    }) else {
+        return Forwarded::None;
+    };
+    unsafe {
+        let _ = CloseHandle(mutex);
+    }
+
+    // The mutex is published before the event window exists; wait briefly for
+    // it instead of treating a starting instance as absent.
+    let mut hwnd = HWND::default();
+    for _ in 0..40 {
+        hwnd = unsafe {
+            FindWindowW(
+                PCWSTR(class_name.as_ptr()),
+                PCWSTR(window_name.as_ptr()),
+            )
+        }
+        .unwrap_or_default();
+        if !hwnd.is_invalid() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if hwnd.is_invalid() {
+        // Let the plugin's own retry decide; this is not our call.
+        return Forwarded::None;
+    }
+
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    if pid != 0 {
+        // The foreground lock belongs to the second process; hand it over so
+        // the callback can raise the existing window.
+        unsafe {
+            let _ = AllowSetForegroundWindow(pid);
+        }
+    }
+
+    // Same wire format as the plugin: cwd then argv, NUL separated.
+    let mut data = std::env::current_dir()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    for arg in std::env::args_os() {
+        data.push('\0');
+        data.push_str(&arg.to_string_lossy());
+    }
+    let bytes = data.as_bytes();
+    let cds = COPYDATASTRUCT {
+        dwData: 1543,
+        cbData: bytes.len() as u32,
+        lpData: bytes.as_ptr() as *mut _,
+    };
+
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(&cds as *const _ as isize),
+            SMTO_NORMAL,
+            10_000,
+            None,
+        )
+    };
+    if sent.0 != 0 {
+        return Forwarded::Done;
+    }
+
+    let hidden = std::env::args_os().any(|arg| {
+        let arg = arg.to_string_lossy();
+        arg == "--hidden" || arg == "-hidden"
+    });
+    if hidden || oriel_core::apps::elevated() {
+        // Autostart must never raise UAC, and an elevated process cannot
+        // elevate itself again. Nothing to do either way.
+        return Forwarded::Done;
+    }
+
+    Forwarded::Elevate
+}
+
+/// Relaunches this executable through the `runas` verb with the original
+/// arguments, so the new (elevated) process can wake the elevated instance.
+#[cfg(windows)]
+pub fn relaunch_elevated_instance() {
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let parameters = args
+        .iter()
+        .map(|arg| format!("\"{}\"", arg.replace('"', "\\\"")))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let verb = wide("runas");
+    let file = wide(&exe.to_string_lossy());
+    let parameters = wide(&parameters);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if parameters.len() > 1 {
+            PCWSTR(parameters.as_ptr())
+        } else {
+            PCWSTR::null()
+        },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = ShellExecuteExW(&mut info);
+        if !info.hProcess.is_invalid() {
+            let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
+        }
+    }
+}
+
 #[tauri::command]
 pub fn restart_service(app: AppHandle) -> Result<(), String> {
     oriel_core::icons::clear_cache();

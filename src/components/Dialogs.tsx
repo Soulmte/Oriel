@@ -7,6 +7,9 @@ import type { DialogState } from "../store/explorer";
 import { basename, fileKindLabel, formatBytes, formatDate } from "../lib/format";
 import { FileIcon, FormatIcon } from "../lib/fileIcons";
 import { PropertiesPanel } from "./PropertiesPanel";
+import { PermissionsDialog } from "./PermissionsDialog";
+import { isNativeShellAvailable } from "../lib/shell";
+import { relaunchElevated } from "../lib/system";
 import { LocksDialog } from "./LocksDialog";
 
 /** macOS alert shape: a small sheet, a centred title, buttons bottom-right. */
@@ -123,6 +126,7 @@ export function Dialogs() {
   const errorDialog = active?.kind === "error" ? active : null;
   const propertiesDialog = active?.kind === "properties" ? active : null;
   const locksDialog = active?.kind === "locks" ? active : null;
+  const permissionsDialog = active?.kind === "permissions" ? active : null;
   const conflictDialog = active?.kind === "conflict" ? active : null;
   const removeDialog = active?.kind === "confirm-remove" ? active : null;
   const purgeDialog = active?.kind === "confirm-purge" ? active : null;
@@ -175,11 +179,22 @@ export function Dialogs() {
       <Modal.Container placement="center">
         <Modal.Dialog
           className={
-            locksDialog ? DIALOG_WIDE : propertiesDialog ? DIALOG_INFO : DIALOG
+            locksDialog
+              ? DIALOG_WIDE
+              : propertiesDialog
+                ? DIALOG_INFO
+                : permissionsDialog
+                  ? DIALOG_WIDE
+                  : DIALOG
           }
         >
           {locksDialog ? (
             <LocksDialog path={locksDialog.path} onClose={closeDialog} />
+          ) : permissionsDialog ? (
+            <PermissionsDialog
+              path={permissionsDialog.path}
+              onClose={closeDialog}
+            />
           ) : propertiesDialog ? (
             <PropertiesPanel
               paths={propertiesDialog.paths}
@@ -196,6 +211,15 @@ export function Dialogs() {
                 </p>
               </Modal.Body>
               <Modal.Footer className={FOOTER}>
+                {isNativeShellAvailable() &&
+                  errorDialog.message.includes("管理员身份重启") && (
+                    <Button
+                      className={SECONDARY}
+                      onPress={() => void relaunchElevated()}
+                    >
+                      以管理员身份重启…
+                    </Button>
+                  )}
                 <Button className={PRIMARY} onPress={closeDialog}>
                   好
                 </Button>
