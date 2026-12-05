@@ -85,7 +85,7 @@
             </p>
           </div>
 
-          <figure class="lp-cover">
+          <figure class="lp-cover" data-preview>
             <span class="lp-cover__tab">设计资料</span>
             <div class="lp-cover__screen">
               <img
@@ -114,7 +114,7 @@
           </header>
 
           <div class="lp-gallery">
-            <figure>
+            <figure data-preview>
               <div class="lp-frame">
                 <img
                   src="./assets/app-list.png"
@@ -125,17 +125,17 @@
               </div>
               <figcaption>列表视图 · 按种类分组，相对时间、大小与种类列</figcaption>
             </figure>
-            <figure>
+            <figure data-preview>
               <div class="lp-frame">
                 <img
-                  src="./assets/app-split-light.png"
-                  alt="分区查看：左格是设计资料，右格是 Office 文档"
+                  src="./assets/app-quad.png"
+                  alt="四宫格：设计资料、照片、合同与下载目录同时打开"
                   width="1693"
                   height="1008"
                   loading="lazy"
                 />
               </div>
-              <figcaption>分区查看 · 左右两格或四宫格，拖拽即移动</figcaption>
+              <figcaption>分区查看 · 四宫格，每格独立导航、可拖拽</figcaption>
             </figure>
           </div>
 
@@ -185,7 +185,34 @@
             </p>
           </header>
 
-          <figure class="lp-figure">
+          <div class="lp-gallery">
+            <figure data-preview>
+              <div class="lp-frame">
+                <img
+                  src="./assets/app-search.png"
+                  alt="搜索：kind:image 筛选后得到 8 张图片"
+                  width="1693"
+                  height="1008"
+                  loading="lazy"
+                />
+              </div>
+              <figcaption>搜索 · kind:image 筛出 8 张图片，结果边扫边出</figcaption>
+            </figure>
+            <figure data-preview>
+              <div class="lp-frame">
+                <img
+                  src="./assets/app-preview.png"
+                  alt="空格预览：选中图片后，右侧显示大图、尺寸与路径"
+                  width="1693"
+                  height="1008"
+                  loading="lazy"
+                />
+              </div>
+              <figcaption>空格预览 · 选中按空格打开，再按一次收起</figcaption>
+            </figure>
+          </div>
+
+          <figure class="lp-figure" data-preview>
             <div class="lp-frame">
               <img
                 src="./assets/app-batch.png"
@@ -409,7 +436,7 @@
           </header>
 
           <div class="lp-gallery">
-            <figure>
+            <figure data-preview>
               <div class="lp-frame">
                 <img
                   src="./assets/app-grid-dark.png"
@@ -421,11 +448,11 @@
               </div>
               <figcaption>深色 · 分隔线、图标和强调色单独调过</figcaption>
             </figure>
-            <figure>
+            <figure data-preview>
               <div class="lp-frame">
                 <img
                   src="./assets/app-settings.png"
-                  alt="设置窗口：外观、字体与系统集成"
+                  alt="设置窗口：外观、字体与界面细节"
                   width="1693"
                   height="1008"
                   loading="lazy"
@@ -739,5 +766,38 @@
         <span class="footer__spacer">界面参考 macOS Finder 的视觉语言，不含 Apple 素材</span>
       </div>
     </footer>
+
+    <div
+      class="lp-quicklook"
+      id="lp-quicklook"
+      role="dialog"
+      aria-modal="true"
+      aria-label="截图预览"
+      hidden
+    >
+      <button
+        type="button"
+        class="lp-quicklook__backdrop"
+        data-quicklook-close
+        aria-label="关闭预览"
+      ></button>
+      <figure class="lp-quicklook__stage">
+        <img data-quicklook-image alt="" />
+        <figcaption>
+          <span data-quicklook-title></span>
+          <span class="lp-quicklook__hint">← → 切换 · 空格 / Esc 关闭</span>
+        </figcaption>
+      </figure>
+      <button
+        type="button"
+        class="lp-quicklook__close"
+        data-quicklook-close
+        aria-label="关闭预览"
+      >
+        ×
+      </button>
+    </div>
+
+    <script src="./quicklook.js" defer></script>
   </body>
 </html>
