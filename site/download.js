@@ -14,7 +14,7 @@
   const mirror = document.querySelector("[data-download-mirror]");
   const release = document.querySelector("[data-download-release]");
   const ctas = [...document.querySelectorAll("[data-download-cta]")];
-  if (!primary || !mirror) return;
+  if (!primary && !mirror && !release && ctas.length === 0) return;
 
   const formatSize = (bytes) => {
     if (!Number.isFinite(bytes) || bytes <= 0) return "";
@@ -90,8 +90,8 @@
 
     const tag = String(manifest.tag).trim();
     const direct = giteeUrl(tag, asset.name);
-    primary.href = direct;
-    mirror.href = githubUrl(tag, asset.name);
+    if (primary) primary.href = direct;
+    if (mirror) mirror.href = githubUrl(tag, asset.name);
     for (const cta of ctas) {
       cta.href = direct;
       cta.title = `直接下载最新版 ${tag}`;

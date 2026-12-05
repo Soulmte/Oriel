@@ -682,93 +682,7 @@
   }
 }
 
-/* --------------------------------------------------------------- guides */
-
-.lp-guides {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin-top: 36px;
-}
-
-.lp-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 22px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-inner);
-  background: var(--surface);
-  transition: border-color 150ms ease;
-}
-
-.lp-guide:hover {
-  border-color: var(--accent-line);
-}
-
-.lp-guide strong {
-  font-size: 14.5px;
-  font-weight: 600;
-}
-
-.lp-guide span {
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--muted);
-}
-
-.lp-guide em {
-  margin-top: auto;
-  padding-top: 10px;
-  font-style: normal;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--accent);
-}
-
-/* ------------------------------------------------------------- download */
-
-.lp-download {
-  padding: clamp(64px, 8vw, 104px) 0;
-  border-top: 1px solid var(--line-soft);
-  background: var(--bg-alt);
-}
-
-.lp-download__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  gap: clamp(32px, 6vw, 72px);
-  align-items: center;
-}
-
-.lp-download h2 {
-  margin-top: 16px;
-  font-size: clamp(30px, 4vw, 46px);
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-  text-wrap: balance;
-}
-
-.lp-download__lede {
-  margin-top: 16px;
-  max-width: 34em;
-  font-size: 15px;
-  line-height: 1.7;
-  color: var(--muted);
-  text-wrap: pretty;
-}
-
-.lp-download .lp-actions {
-  justify-content: flex-start;
-}
-
-.lp-fineprint {
-  margin-top: 18px;
-  max-width: 38em;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--faint);
-}
+/* ------------------------------------------------------------ release */
 
 .lp-release {
   display: inline-flex;
@@ -788,33 +702,16 @@
   background: var(--accent);
 }
 
-.lp-spec {
-  padding: 8px 24px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-card);
-  background: var(--surface);
+.lp-release__sep {
+  color: var(--line);
 }
 
-.lp-spec div {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 13px 0;
-  border-top: 1px solid var(--line-soft);
-  font-size: 13px;
+.lp-release a {
+  color: var(--accent);
 }
 
-.lp-spec div:first-child {
-  border-top: 0;
-}
-
-.lp-spec dt {
-  color: var(--faint);
-}
-
-.lp-spec dd {
-  text-align: right;
-  color: var(--ink-soft);
+.lp-release a:hover {
+  text-decoration: underline;
 }
 
 /* ------------------------------------------------------------ responsive */
@@ -841,14 +738,8 @@
     border-left: 0;
   }
 
-  .lp-gallery,
-  .lp-guides,
-  .lp-download__grid {
+  .lp-gallery {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .lp-download__grid {
-    align-items: start;
   }
 
   .lp-bench {
