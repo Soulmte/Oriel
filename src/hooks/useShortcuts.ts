@@ -20,33 +20,45 @@ export function useShortcuts() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const state = useExplorer.getState();
-      const target = event.target as HTMLElement | null;
-      const typing = target?.closest(
+      const element = event.target instanceof Element ? event.target : null;
+      const typing = element?.closest(
         "input, textarea, select, [contenteditable='true']",
       );
 
       if (typing) {
         if (event.key === "Escape") {
-          state.setQuery("");
-          target?.blur();
+          state.clearSearch();
+          if (typing instanceof HTMLElement) typing.blur();
         }
         return;
       }
 
-      // Let HeroUI collections, overlays and the app chrome handle their own
-      // keyboard interactions instead of hijacking them for file actions.
-      if (
-        target?.closest(
-          "[role='listbox'], [role='menu'], [role='dialog'], [data-toolbar], [data-titlebar]",
-        )
-      ) {
+      // Let HeroUI collections and overlays handle their own keyboard
+      // interactions instead of hijacking them for file actions.
+      if (element?.closest("[role='listbox'], [role='menu'], [role='dialog']")) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      const ctrl = event.ctrlKey || event.metaKey;
+
+      // Space is the Quick Look toggle; never let an IME's composition event
+      // (or the auto-repeat of a held key) turn it into a second toggle.
+      if (event.isComposing) return;
+
+      // Toolbar and title-bar controls keep their own unmodified keys (Space,
+      // Enter, arrows, type-ahead), but global Ctrl shortcuts must still work
+      // after clicking a tab or a toolbar button.
+      if (element?.closest("[data-toolbar], [data-titlebar]") && !ctrl) {
         return;
       }
 
       if (state.dialog) return;
 
-      const key = event.key.toLowerCase();
-      const ctrl = event.ctrlKey || event.metaKey;
+      // Quick Look's capture listener already consumed this key (it handles
+      // Space and Escape itself while open). Acting again would toggle the
+      // overlay straight back closed.
+      if (state.quickLookOpen && event.defaultPrevented) return;
 
       if (ctrl && event.key === ",") {
         event.preventDefault();
@@ -172,19 +184,21 @@ export function useShortcuts() {
 
       if (event.key === "Escape") {
         if (state.contextMenu) state.setContextMenu(null);
-        else if (state.query) state.setQuery("");
+        else if (state.query) state.clearSearch();
+        else if (state.quickLookOpen) state.setQuickLookOpen(false);
         else if (state.previewOpen) state.setPreviewOpen(false);
         else state.clearSelection();
         return;
       }
 
       if (event.code === "Space" || event.key === " ") {
-        if (state.previewOpen) {
+        if (event.repeat) return;
+        if (state.quickLookOpen) {
           event.preventDefault();
-          state.setPreviewOpen(false);
+          state.setQuickLookOpen(false);
         } else if (state.selected.length > 0) {
           event.preventDefault();
-          state.setPreviewOpen(true);
+          state.setQuickLookOpen(true);
         }
         return;
       }
@@ -258,6 +272,30 @@ export function useShortcuts() {
         window.dispatchEvent(new Event(EDIT_PATH_EVENT));
         return;
       }
+      if (ctrl && event.shiftKey && key === "g") {
+        event.preventDefault();
+        window.dispatchEvent(new Event(EDIT_PATH_EVENT));
+        return;
+      }
+      if (ctrl && key === "o") {
+        const entry = findEntry(state.selected[0]);
+        if (entry) {
+          event.preventDefault();
+          void state.openEntry(entry);
+        }
+        return;
+      }
+      if (ctrl && key === "d") {
+        event.preventDefault();
+        void state.duplicateSelection();
+        return;
+      }
+      if (ctrl && key === "y") {
+        event.preventDefault();
+        if (state.quickLookOpen) state.setQuickLookOpen(false);
+        else if (state.selected.length > 0) state.setQuickLookOpen(true);
+        return;
+      }
       if (ctrl && key === "z") {
         event.preventDefault();
         void state.undo();
@@ -307,24 +345,36 @@ export function useShortcuts() {
         return;
       }
 
-      if (event.key === "ArrowDown") {
+      if (
+        [
+          "ArrowDown",
+          "ArrowUp",
+          "ArrowLeft",
+          "ArrowRight",
+          "Home",
+          "End",
+          "PageUp",
+          "PageDown",
+        ].includes(event.key)
+      ) {
         event.preventDefault();
-        state.moveSelection(1);
-        return;
-      }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
-        state.moveSelection(-1);
-        return;
-      }
-      if (event.key === "ArrowRight") {
-        event.preventDefault();
-        state.moveSelection(1);
-        return;
-      }
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        state.moveSelection(-1);
+        const direction =
+          event.key === "ArrowDown"
+            ? "down"
+            : event.key === "ArrowUp"
+              ? "up"
+              : event.key === "ArrowLeft"
+                ? "left"
+                : event.key === "ArrowRight"
+                  ? "right"
+                  : event.key === "Home"
+                    ? "home"
+                    : event.key === "End"
+                      ? "end"
+                      : event.key === "PageUp"
+                        ? "pageup"
+                        : "pagedown";
+        state.moveCursor(direction, event.shiftKey);
       }
     };
 

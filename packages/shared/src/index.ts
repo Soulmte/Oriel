@@ -4,7 +4,7 @@
  */
 
 export const APP_NAME = "Oriel";
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = "0.3.0";
 export const DEFAULT_API_PORT = 8787;
 export const DEFAULT_API_BASE_URL = `http://127.0.0.1:${DEFAULT_API_PORT}`;
 
@@ -94,6 +94,12 @@ export interface SearchDoneEvent {
   total: number;
   truncated: boolean;
   timedOut: boolean;
+  /** The walker hit its safety cap before covering the whole scope. */
+  scanCapped?: boolean;
+  /** The result list hit its size limit. */
+  limitReached?: boolean;
+  /** Path-only matches exceeded the limit and were dropped. */
+  pathOverflow?: boolean;
 }
 
 export interface FileInfoDto {
@@ -102,6 +108,8 @@ export interface FileInfoDto {
   size: number;
   mtimeMs: number;
   birthtimeMs: number;
+  /** Last access time; 0 when the volume does not track it. */
+  atimeMs?: number;
   readonly: boolean;
   isLink: boolean;
   image?: { width: number; height: number; format?: string };

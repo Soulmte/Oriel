@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  EntryDto,
-  FileInfoDto,
-  PreviewResponse,
-} from "@oriel/shared";
+import type { EntryDto, FileInfoDto } from "@oriel/shared";
 import { clsx } from "clsx";
 import {
+  SFArrowDownRightAndArrowUpLeft,
+  SFArrowUpLeftAndArrowDownRight,
   SFChevronRight,
   SFEye,
   SFFolderFill,
   SFXmark,
 } from "sf-symbols-lib/dualtone";
+import { PathRow } from "./PathRow";
 import { useExplorer } from "../store/explorer";
 import { FileIcon, thumbnailFor } from "../lib/fileIcons";
 import { api } from "../lib/api";
@@ -22,53 +21,13 @@ import {
   formatDate,
   parentPath,
 } from "../lib/format";
-import { Markdown } from "../lib/markdown";
 
-/** Types that never carry readable text, so we skip the preview request. */
-const BINARY_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "jfif", "gif", "webp", "avif", "bmp", "ico", "heic",
-  "tif", "tiff", "psd", "ai", "eps", "fig", "sketch", "xd",
-  "mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "m4v", "mpg", "mpeg",
-  "mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "wma", "aiff",
-  "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "zst", "cab", "deb", "rpm",
-  "exe", "msi", "msix", "msixbundle", "appx", "apk", "ipa", "dll", "sys",
-  "iso", "img", "vhd", "vhdx", "dmg",
-  "pdf", "doc", "dot", "rtf", "odt", "pages",
-  "xls", "xlsx", "xlsm", "xlsb", "ods", "numbers",
-  "ppt", "pps", "odp", "key",
-  "epub", "mobi", "azw", "azw3", "fb2", "djvu", "chm",
-  "ttf", "otf", "woff", "woff2", "eot",
-]);
-
-const VIDEO_EXTENSIONS = new Set(["mp4", "m4v", "webm", "mov", "mkv", "avi", "wmv", "flv"]);
-const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "wma", "aiff"]);
-/** Formats whose transparency reads better on a checkerboard. */
-const ALPHA_IMAGE_EXTENSIONS = new Set(["png", "webp", "gif", "avif", "svg", "ico", "tif", "tiff"]);
-/** Formats the browser can animate; a raster thumbnail would freeze them. */
-const ANIMATED_IMAGE_EXTENSIONS = new Set(["gif", "apng", "webp"]);
-
-const MAX_PREVIEW_CHARS = 20000;
-/** Rendered as formatted text instead of a raw code block. */
-const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
-/** Zip-based Word documents rendered page-for-page; legacy .doc stays text. */
-const DOCX_EXTS = new Set(["docx", "docm", "dotx", "dotm"]);
-/** Office packages whose text the service extracts with 7-Zip. */
-const OFFICE_TEXT_EXTS = new Set([
-  "docx", "docm", "dotx", "dotm", "pptx", "pptm", "ppsx", "potx",
-]);
 /** Entries listed under 内容 / 归档内容. */
 const CHILD_LIMIT = 10;
 /** Icons shown in the multi-selection collage. */
 const MULTI_ICON_LIMIT = 6;
 /** Rows listed under 选中的项目. */
 const MULTI_ROW_LIMIT = 12;
-/** Refuse to launch an unreasonable number of apps from one click. */
-const OPEN_ALL_LIMIT = 15;
-/** Quiet footer button: text only, surface on hover, like a macOS pane. */
-const PANEL_BUTTON =
-  "flex h-7 min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-[6px] px-2 text-[11.5px] " +
-  "transition-colors duration-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.08] " +
-  "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50";
 const ROW_BUTTON =
   "flex w-full items-center gap-1.5 rounded-[4px] px-1 py-0.5 text-left text-[11.5px] text-mac-text " +
   "transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08]";
@@ -89,15 +48,6 @@ function readWidth(): number {
   }
 }
 
-function formatDuration(seconds: number): string {
-  const total = Math.round(seconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
-}
-
 function InfoRow({
   label,
   value,
@@ -110,11 +60,11 @@ function InfoRow({
   title?: string;
 }) {
   return (
-    <div className="flex items-start gap-2 py-[3px]">
-      <span className="w-[48px] shrink-0 text-[11px] text-mac-muted">{label}</span>
+    <div className="flex items-start gap-2 py-1.5">
+      <span className="shrink-0 pt-0.5 text-[11px] text-mac-muted">{label}</span>
       <span
         className={clsx(
-          "min-w-0 flex-1 select-text break-words text-[12px] text-mac-text",
+          "min-w-0 flex-1 select-text break-words text-right text-[12px] text-mac-text",
           mono && "font-mono text-[11px]",
         )}
         title={title ?? value}
@@ -137,6 +87,11 @@ function SectionTitle({ label, hint }: { label: string; hint?: string }) {
   );
 }
 
+/**
+ * Right-edge inspector: metadata, folder contents and multi-selection totals.
+ * The actual file preview lives in the Quick Look overlay (`QuickLook`), which
+ * Space opens on top of the listing.
+ */
 export function PreviewPanel() {
   const open = useExplorer((state) => state.previewOpen);
   const selected = useExplorer((state) => state.selected);
@@ -144,35 +99,34 @@ export function PreviewPanel() {
   const results = useExplorer((state) => state.results);
   const query = useExplorer((state) => state.query);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
-  const openEntry = useExplorer((state) => state.openEntry);
-  const reveal = useExplorer((state) => state.reveal);
-  const notify = useExplorer((state) => state.notify);
   const setPreviewOpen = useExplorer((state) => state.setPreviewOpen);
+  const setQuickLookOpen = useExplorer((state) => state.setQuickLookOpen);
+  const openEntry = useExplorer((state) => state.openEntry);
   const navigate = useExplorer((state) => state.navigate);
   const selectOnly = useExplorer((state) => state.selectOnly);
-  const openDialog = useExplorer((state) => state.openDialog);
   const shellIcons = useExplorer((state) => state.shellIcons);
+  const requestFolderSizes = useExplorer((state) => state.requestFolderSizes);
 
   const [width, setWidth] = useState(readWidth);
+  const wide = width >= 500;
+  const toggleWide = useCallback(() => {
+    const next = clampWidth(wide ? 300 : MAX_WIDTH);
+    setWidth(next);
+    try {
+      localStorage.setItem(WIDTH_KEY, String(next));
+    } catch {
+      // Persisting is best effort.
+    }
+  }, [wide]);
   const layoutEpoch = useExplorer((state) => state.layoutEpoch);
   const widthRef = useRef(width);
   widthRef.current = width;
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const [info, setInfo] = useState<FileInfoDto | null>(null);
-  const [text, setText] = useState<PreviewResponse | null>(null);
-  const [textLoading, setTextLoading] = useState(false);
-  const [docxLoading, setDocxLoading] = useState(false);
-  const [docxReady, setDocxReady] = useState(false);
-  const [docxFailed, setDocxFailed] = useState(false);
-  const docxScrollRef = useRef<HTMLDivElement | null>(null);
-  const docxStageRef = useRef<HTMLDivElement | null>(null);
   const [children, setChildren] = useState<EntryDto[] | null>(null);
   const [childCount, setChildCount] = useState(0);
-  const [duration, setDuration] = useState<number | null>(null);
-  const [mediaFailed, setMediaFailed] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
-  /** 256 px shell icon for the preview pane; the listing only caches 64 px. */
+  /** 256 px shell icon for the header; the listing only caches 64 px. */
   const [previewIcon, setPreviewIcon] = useState<string | null>(null);
 
   const sourceEntries = useMemo(
@@ -201,16 +155,7 @@ export function PreviewPanel() {
   const shellIcon = entry ? shellIcons[entry.path] : undefined;
   const entryExt = entry?.ext ?? "";
   const isDirectory = entry?.kind === "directory";
-  const isDocx = DOCX_EXTS.has(entryExt);
-  const isVideo = VIDEO_EXTENSIONS.has(entryExt);
-  const isAudio = AUDIO_EXTENSIONS.has(entryExt);
-  // WebView2 ships the Chromium PDF viewer, so a PDF only needs a URL.
-  const isPdf = entryExt === "pdf";
-  // SVG is rendered by the browser itself, no rasterising needed.
-  const isSvg = entryExt === "svg";
-  const skipText = !entry || isDirectory || BINARY_EXTENSIONS.has(entryExt);
 
-  const requestFolderSizes = useExplorer((state) => state.requestFolderSizes);
   const dirSize = useExplorer((state) =>
     entryPath ? state.folderSizes[entryPath] : undefined,
   );
@@ -224,15 +169,8 @@ export function PreviewPanel() {
   const virtualTree = archiveNode || archiveFile;
   const listable = isDirectory || archiveFile;
 
-  // Reset per-selection view state.
-  useEffect(() => {
-    setMediaFailed(false);
-    setImageFailed(false);
-    setDuration(null);
-  }, [entryPath, entryExt]);
-
-  // The listing caches 64 px shell icons; request 256 px for the single item on
-  // screen so executable artwork stays sharp when drawn at ~96 px.
+  // The listing caches 64 px shell icons; request 256 px for the one item on
+  // screen so executable artwork stays sharp in the header.
   useEffect(() => {
     setPreviewIcon(null);
     if (!open || !entryPath || !shellIcon) return;
@@ -259,8 +197,6 @@ export function PreviewPanel() {
     }
   }, [layoutEpoch]);
 
-  // Extended metadata. Everything below is a network read, so it only runs
-  // while the panel is visible; hiding the panel must not keep walking folders.
   useEffect(() => {
     setInfo(null);
     if (!open || !entryPath) return;
@@ -303,98 +239,6 @@ export function PreviewPanel() {
     };
   }, [open, entryPath, listable, archiveFile]);
 
-  // Text preview.
-  useEffect(() => {
-    setText(null);
-    if (!open || !entryPath || skipText) {
-      setTextLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setTextLoading(true);
-    api
-      .preview(entryPath)
-      .then((response) => {
-        if (!cancelled) setText(response);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setTextLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, entryPath, skipText]);
-
-  // Word documents render page-for-page with their own layout, fonts and
-  // spacing; docx-preview is imported lazily so the bundle stays small.
-  useEffect(() => {
-    setDocxReady(false);
-    setDocxFailed(false);
-    const node = docxStageRef.current;
-    if (!open || !entryPath || !isDocx || !node) {
-      setDocxLoading(false);
-      node?.replaceChildren();
-      return;
-    }
-    let cancelled = false;
-    node.replaceChildren();
-    setDocxLoading(true);
-    void (async () => {
-      try {
-        const response = await fetch(api.mediaUrl(entryPath));
-        if (!response.ok) throw new Error("read failed");
-        const blob = await response.blob();
-        const { renderAsync } = await import("docx-preview");
-        if (cancelled) return;
-        await renderAsync(blob, node, undefined, {
-          className: "docx",
-          inWrapper: true,
-          breakPages: true,
-          ignoreLastRenderedPageBreak: true,
-          renderHeaders: true,
-          renderFooters: true,
-          useBase64URL: true,
-        });
-        if (cancelled || node !== docxStageRef.current) return;
-        setDocxReady(true);
-      } catch {
-        if (!cancelled) setDocxFailed(true);
-      } finally {
-        if (!cancelled) setDocxLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      node.replaceChildren();
-    };
-  }, [open, entryPath, isDocx]);
-
-  /** Shrink the rendered page to the panel width; the document keeps its ratio. */
-  const fitDocx = useCallback(() => {
-    const scroll = docxScrollRef.current;
-    const stage = docxStageRef.current;
-    if (!scroll || !stage) return;
-    const wrapper = stage.querySelector<HTMLElement>(".docx-wrapper");
-    if (!wrapper) return;
-    wrapper.style.zoom = "1";
-    const natural = wrapper.scrollWidth || wrapper.offsetWidth;
-    if (!natural) return;
-    const available = scroll.clientWidth - 8;
-    const zoom = Math.max(0.2, Math.min(1.3, available / natural));
-    wrapper.style.zoom = String(zoom);
-  }, []);
-
-  useEffect(() => {
-    if (!docxReady) return;
-    fitDocx();
-    const scroll = docxScrollRef.current;
-    if (!scroll) return;
-    const observer = new ResizeObserver(() => fitDocx());
-    observer.observe(scroll);
-    return () => observer.disconnect();
-  }, [docxReady, fitDocx]);
-
   const startDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     dragRef.current = { startX: event.clientX, startWidth: width };
@@ -418,79 +262,14 @@ export function PreviewPanel() {
     }
   }, []);
 
-  const previewText = text?.content ?? "";
-  const shownText = previewText.slice(0, MAX_PREVIEW_CHARS);
-
-  /**
-   * An SVG that declares `width="100%" height="100%"` has no intrinsic size, so
-   * an <img> lays it out at 0×0. Derive a box from the viewBox (or an absolute
-   * width/height) and let it shrink to the panel width.
-   */
-  const svgFrame = useMemo(() => {
-    if (!isSvg) return null;
-    const source = previewText;
-    const view = /viewBox\s*=\s*["']([^"']+)["']/i.exec(source)?.[1];
-    const root = /<svg\b[^>]*>/i.exec(source)?.[0] ?? "";
-    const widthAttr = /(?:^|\s)width\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(root)?.[1];
-    const heightAttr = /(?:^|\s)height\s*=\s*["']([\d.]+)(?:px)?["']/i.exec(root)?.[1];
-
-    let ratioWidth = 4;
-    let ratioHeight = 3;
-    if (view) {
-      const parts = view.split(/[\s,]+/).map(Number);
-      if (parts.length === 4 && (parts[2] ?? 0) > 0 && (parts[3] ?? 0) > 0) {
-        ratioWidth = parts[2] as number;
-        ratioHeight = parts[3] as number;
-      }
-    } else if (widthAttr && heightAttr) {
-      ratioWidth = Number(widthAttr);
-      ratioHeight = Number(heightAttr);
-    }
-    if (!(ratioWidth > 0) || !(ratioHeight > 0)) {
-      ratioWidth = 4;
-      ratioHeight = 3;
-    }
-
-    const available = Math.max(120, width - 32);
-    const naturalWidth = widthAttr ? Number(widthAttr) : 0;
-    let frameWidth =
-      naturalWidth > 0 && naturalWidth < available ? naturalWidth : available;
-    let frameHeight = frameWidth * (ratioHeight / ratioWidth);
-    if (frameHeight > 240) {
-      frameHeight = 240;
-      frameWidth = frameHeight * (ratioWidth / ratioHeight);
-    }
-    return { width: Math.round(frameWidth), height: Math.round(frameHeight) };
-  }, [isSvg, previewText, width]);
-
   if (!open) return null;
 
-  const thumbnail = entry ? thumbnailFor(entry, 512) : undefined;
-  const parent = entry ? parentPath(entry.path, platform) : null;
-  // GIF/APNG/animated WebP must load the original file: the server thumbnail is
-  // a single still frame, which is why the preview looked frozen.
-  const animatedUrl =
-    entry && ANIMATED_IMAGE_EXTENSIONS.has(entryExt) ? api.mediaUrl(entry.path) : null;
-  const imageSource = animatedUrl ?? thumbnail;
   const previewShellIcon = previewIcon ?? shellIcon;
-  const mediaUrl =
-    entry && (isVideo || isAudio || isSvg) ? api.mediaUrl(entry.path) : null;
-  const pdfUrl = entry && isPdf ? api.mediaUrl(entry.path) : null;
-
-  const isMarkdown = Boolean(
-    text?.ext && MARKDOWN_EXTS.has(text.ext.toLowerCase()),
-  );
-  const isOfficeText = Boolean(
-    text?.ext && OFFICE_TEXT_EXTS.has(text.ext.toLowerCase()),
-  );
-  /** Code-ish previews keep a monospace face; prose and office text do not. */
-  const textIsCode = !isMarkdown && !isOfficeText;
-  const inArchive = archiveNode;
 
   const sizeLabel = (() => {
     if (!entry) return "—";
     if (!isDirectory) return formatBytes(entry.size);
-    if (inArchive) return "—";
+    if (archiveNode) return "—";
     if (dirSize) {
       return `${formatBytes(dirSize.size)}${dirSize.partial ? "＋" : ""}`;
     }
@@ -500,52 +279,6 @@ export function PreviewPanel() {
   const subtitle = entry
     ? `${fileKindLabel(entry)}${entry.mtimeMs ? ` · ${formatAgo(entry.mtimeMs)}` : ""}`
     : "";
-
-  const checkerboard = entryExt ? ALPHA_IMAGE_EXTENSIONS.has(entryExt) : false;
-  const imageStyle = checkerboard
-    ? {
-        backgroundImage:
-          "repeating-conic-gradient(rgba(0,0,0,0.05) 0% 25%, transparent 0% 50%)",
-        backgroundSize: "14px 14px",
-      }
-    : undefined;
-
-  const copyPath = () => {
-    if (!entry) return;
-    void navigator.clipboard
-      .writeText(entry.path)
-      .then(() => notify("已复制路径"))
-      .catch(() => notify("复制失败"));
-  };
-
-  const copySelectionPaths = () => {
-    if (selected.length === 0) return;
-    void navigator.clipboard
-      .writeText(selected.join("\n"))
-      .then(() => notify(`已复制 ${selected.length} 个路径`))
-      .catch(() => notify("复制失败"));
-  };
-
-  const openProperties = () => {
-    if (selected.length === 0) return;
-    openDialog({ kind: "properties", paths: [...selected] });
-  };
-
-  const openAll = () => {
-    const files = selectedEntries.filter((item) => item.kind === "file");
-    if (files.length > OPEN_ALL_LIMIT) {
-      notify(`选中了 ${files.length} 个文件，请在右键菜单中打开`);
-      return;
-    }
-    for (const file of files) void openEntry(file);
-    if (files.length === 0) {
-      const lastDir = [...selectedEntries]
-        .reverse()
-        .find((item) => item.kind === "directory");
-      if (lastDir) void openEntry(lastDir);
-      else notify("没有可打开的项目");
-    }
-  };
 
   const totals = (() => {
     let files = 0;
@@ -578,28 +311,16 @@ export function PreviewPanel() {
     return () => void openEntry(child);
   };
 
-  const hasInlinePreview =
-    Boolean(previewText) ||
-    textLoading ||
-    isDocx ||
-    isVideo ||
-    isAudio ||
-    isPdf ||
-    isSvg ||
-    Boolean(imageSource) ||
-    isDirectory ||
-    archiveFile;
-
   return (
     <aside
       className="relative flex shrink-0 flex-col border-l border-mac-line bg-mac-chrome/50"
       style={{ width }}
-      aria-label="预览"
+      aria-label="信息"
     >
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="调整预览宽度"
+        aria-label="调整信息面板宽度"
         onPointerDown={startDrag}
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
@@ -608,11 +329,24 @@ export function PreviewPanel() {
       />
 
       <div className="flex h-8 shrink-0 items-center border-b border-mac-line pl-3 pr-2">
-        <span className="text-[11.5px] font-medium text-mac-text/70">预览</span>
+        <span className="text-[11.5px] font-medium text-mac-text/70">信息</span>
         <span className="flex-1" />
         <button
           type="button"
-          aria-label="关闭预览"
+          aria-label={wide ? "还原信息面板" : "展开信息面板"}
+          title={wide ? "还原宽度" : "展开宽度"}
+          onClick={toggleWide}
+          className="grid size-6 place-items-center rounded-[6px] text-mac-text/55 transition-colors duration-100 hover:bg-black/[0.07] hover:text-mac-text dark:hover:bg-white/[0.1]"
+        >
+          {wide ? (
+            <SFArrowDownRightAndArrowUpLeft size={11} />
+          ) : (
+            <SFArrowUpLeftAndArrowDownRight size={11} />
+          )}
+        </button>
+        <button
+          type="button"
+          aria-label="关闭信息"
           onClick={() => setPreviewOpen(false)}
           className="grid size-6 place-items-center rounded-[6px] text-mac-text/55 transition-colors duration-100 hover:bg-black/[0.07] hover:text-mac-text dark:hover:bg-white/[0.1]"
         >
@@ -648,22 +382,26 @@ export function PreviewPanel() {
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto border-t border-mac-line px-4 py-3">
-            <InfoRow
-              label="总计"
-              value={`${formatBytes(totals.bytes)}${totals.dirs > 0 ? " · 不含文件夹" : ""}`}
-              title="只累加文件大小，文件夹未递归计算"
-            />
-            <InfoRow
-              label="位置"
-              value={sharedParent ?? "多个位置"}
-              mono
-            />
-            {totals.missing > 0 && (
+            <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
               <InfoRow
-                label="说明"
-                value={`${totals.missing} 项不在当前列表中，未计入统计`}
+                label="总计"
+                value={`${formatBytes(totals.bytes)}${totals.dirs > 0 ? " · 不含文件夹" : ""}`}
+                title="只累加文件大小，文件夹未递归计算"
               />
-            )}
+              <PathRow
+                value={sharedParent ?? "多个位置"}
+                copyText={sharedParent ?? selected.join("\n")}
+                copiedHint={
+                  sharedParent ? "已复制路径" : `已复制 ${selected.length} 个路径`
+                }
+              />
+              {totals.missing > 0 && (
+                <InfoRow
+                  label="说明"
+                  value={`${totals.missing} 项不在当前列表中，未计入统计`}
+                />
+              )}
+            </div>
 
             <div className="mt-3">
               <SectionTitle
@@ -700,214 +438,96 @@ export function PreviewPanel() {
               )}
             </div>
           </div>
-
-          <div className="flex shrink-0 items-center gap-1 border-t border-mac-line px-2 py-1.5">
-            <button
-              type="button"
-              onClick={openAll}
-              className={`${PANEL_BUTTON} font-medium text-mac-blue`}
-            >
-              打开
-            </button>
-            <button
-              type="button"
-              onClick={openProperties}
-              className={`${PANEL_BUTTON} text-mac-muted`}
-            >
-              简介
-            </button>
-            <button
-              type="button"
-              onClick={copySelectionPaths}
-              className={`${PANEL_BUTTON} text-mac-muted`}
-            >
-              复制路径
-            </button>
-          </div>
         </div>
       ) : !entry ? (
         <div className="grid flex-1 place-items-center px-6">
           <div className="flex flex-col items-center gap-2 text-center">
             <SFEye size={22} className="text-mac-muted" />
             <p className="text-[12px] leading-5 text-mac-muted">
-              选择一个项目查看预览
+              选择一个项目查看信息
             </p>
             <p className="text-[11px] leading-5 text-mac-muted/70">
-              支持图片、视频、音频、PDF、文本、压缩包与文件夹
+              按空格快速预览图片、视频、PDF、文本与压缩包
             </p>
             <p className="text-[10.5px] text-mac-muted/60">
-              空格键开关面板 · 拖动左侧边缘调整宽度
+              Ctrl+Y 也可预览 · 拖动左侧边缘调整宽度
             </p>
           </div>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="shrink-0 px-4 pb-2 pt-4">
-            <div className="grid min-h-[110px] place-items-center">
-              {isPdf && pdfUrl && !mediaFailed ? (
-                <iframe
-                  key={pdfUrl}
-                  src={pdfUrl}
-                  title={entry.name}
-                  onError={() => setMediaFailed(true)}
-                  className="h-[220px] w-full rounded-md border border-mac-line bg-white"
-                />
-              ) : isVideo && mediaUrl && !mediaFailed ? (
-                <video
-                  src={mediaUrl}
-                  controls
-                  preload="metadata"
-                  onLoadedMetadata={(event) =>
-                    setDuration(event.currentTarget.duration)
-                  }
-                  onError={() => setMediaFailed(true)}
-                  className="max-h-[220px] w-full rounded-md bg-black/40"
-                />
-              ) : isAudio && mediaUrl && !mediaFailed ? (
-                <div className="flex w-full flex-col items-center gap-3">
-                  <FileIcon entry={entry} size={60} shellIcon={previewShellIcon} />
-                  <audio
-                    src={mediaUrl}
-                    controls
-                    preload="metadata"
-                    onLoadedMetadata={(event) =>
-                      setDuration(event.currentTarget.duration)
-                    }
-                    onError={() => setMediaFailed(true)}
-                    className="w-full"
-                  />
+          <div className="shrink-0 px-4 pb-3 pt-4">
+            <div className="flex items-start gap-3">
+              <FileIcon
+                entry={entry}
+                size={52}
+                shellIcon={previewShellIcon}
+                thumbnailUrl={thumbnailFor(entry, 160)}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="break-words text-[13px] font-medium leading-5 text-mac-text">
+                  {entry.name}
                 </div>
-              ) : isSvg && mediaUrl && svgFrame && !imageFailed ? (
+                <div className="mt-0.5 text-[11px] text-mac-muted">{subtitle}</div>
                 <button
                   type="button"
-                  title="双击用默认应用打开"
-                  onDoubleClick={() => void openEntry(entry)}
-                  className="grid max-w-full place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50"
+                  onClick={() => setQuickLookOpen(true)}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] text-mac-blue transition-colors hover:bg-mac-blue/10"
                 >
-                  <img
-                    src={mediaUrl}
-                    alt=""
-                    width={svgFrame.width}
-                    height={svgFrame.height}
-                    draggable={false}
-                    onError={() => setImageFailed(true)}
-                    className="max-w-full rounded-md object-contain"
-                    style={{
-                      width: svgFrame.width,
-                      height: svgFrame.height,
-                      ...imageStyle,
-                    }}
-                  />
+                  <SFEye size={11} />
+                  快速预览
                 </button>
-              ) : imageSource && !imageFailed ? (
-                <button
-                  type="button"
-                  title="双击用默认应用打开"
-                  onDoubleClick={() => void openEntry(entry)}
-                  className="grid max-w-full place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50"
-                >
-                  <img
-                    src={imageSource}
-                    alt=""
-                    draggable={false}
-                    onError={() => setImageFailed(true)}
-                    className="max-h-[200px] w-auto max-w-full rounded-md object-contain"
-                    style={imageStyle}
-                  />
-                </button>
-              ) : isDocx && !docxFailed ? (
-                <div className="relative h-[200px] w-full overflow-hidden rounded-md border border-mac-line bg-[#e9e9ec] text-left shadow-sm">
-                  <div ref={docxScrollRef} className="absolute inset-0 overflow-auto p-2">
-                    <div ref={docxStageRef} className="docx-stage" />
-                  </div>
-                  {(docxLoading || !docxReady) && (
-                    <div className="absolute inset-0 grid place-items-center bg-[#e9e9ec]/80 text-[11.5px] text-[#6b6b70]">
-                      正在渲染 Word 文档…
-                    </div>
-                  )}
-                </div>
-              ) : textLoading ? (
-                <div className="flex h-[160px] w-full items-center justify-center rounded-md border border-mac-line bg-white/60 text-[11.5px] text-mac-muted dark:bg-white/[0.04]">
-                  正在读取内容…
-                </div>
-              ) : previewText ? (
-                <div className="max-h-[200px] w-full select-text overflow-auto rounded-md border border-mac-line bg-mac-surface px-3.5 py-3 text-left shadow-sm">
-                  {isMarkdown ? (
-                    <div className="text-[12px] leading-6 text-mac-text">
-                      <Markdown text={shownText} />
-                    </div>
-                  ) : (
-                    <pre
-                      className={clsx(
-                        "whitespace-pre-wrap break-words text-mac-text",
-                        textIsCode
-                          ? "font-mono text-[11px] leading-5"
-                          : "font-sans text-[12px] leading-6",
-                      )}
-                    >
-                      {shownText}
-                    </pre>
-                  )}
-                </div>
-              ) : isDirectory ? (
-                <SFFolderFill
-                  size={96}
-                  className="text-[var(--folder-tint)]"
-                />
-              ) : (
-                <FileIcon entry={entry} size={96} shellIcon={previewShellIcon} />
-              )}
-            </div>
-
-            <div className="mt-2 w-full break-words text-center text-[13px] font-medium leading-5 text-mac-text">
-              {entry.name}
-            </div>
-            <div className="mt-0.5 text-center text-[11px] text-mac-muted">
-              {subtitle}
+              </div>
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto border-t border-mac-line px-4 py-3">
-            <InfoRow label="种类" value={fileKindLabel(entry)} />
-            <InfoRow
-              label="大小"
-              value={sizeLabel}
-              title={
-                dirSize
-                  ? `${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹${dirSize.partial ? "（已达扫描上限）" : ""}`
-                  : undefined
-              }
-            />
-            {isDirectory && dirSize && (
-              <InfoRow
-                label="包含"
-                value={`${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹`}
+          <div className="min-h-0 flex-1 overflow-y-auto border-t border-mac-line px-4 pb-3 pt-2">
+            <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+              {info && (
+                <InfoRow label="创建" value={formatDate(info.birthtimeMs)} />
+              )}
+              <InfoRow label="修改" value={formatDate(entry.mtimeMs)} />
+              {info?.atimeMs ? (
+                <InfoRow label="访问" value={formatDate(info.atimeMs)} />
+              ) : null}
+              <PathRow
+                value={entry.path}
+                copyText={entry.path}
+                copiedHint="已复制路径"
               />
-            )}
-            {archiveFile && childCount > 0 && (
-              <InfoRow label="归档" value={`${childCount} 个项目`} />
-            )}
-            {info?.image && (
               <InfoRow
-                label="尺寸"
-                value={`${info.image.width} × ${info.image.height}${
-                  info.image.format ? ` · ${info.image.format.toUpperCase()}` : ""
-                }`}
+                label="大小"
+                value={sizeLabel}
+                title={
+                  dirSize
+                    ? `${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹${dirSize.partial ? "（已达扫描上限）" : ""}`
+                    : undefined
+                }
               />
-            )}
-            {duration !== null && Number.isFinite(duration) && (
-              <InfoRow label="时长" value={formatDuration(duration)} />
-            )}
-            {info?.pdf?.pages && (
-              <InfoRow label="页数" value={`${info.pdf.pages} 页`} />
-            )}
-            {info?.readonly && <InfoRow label="属性" value="只读" />}
-            {info?.isLink && <InfoRow label="属性" value="链接" />}
-            <InfoRow label="修改" value={formatDate(entry.mtimeMs)} />
-            {info && info.birthtimeMs !== info.mtimeMs && (
-              <InfoRow label="创建" value={formatDate(info.birthtimeMs)} />
-            )}
-            <InfoRow label="位置" value={parent ?? entry.path} mono />
+              <InfoRow label="种类" value={fileKindLabel(entry)} />
+              {isDirectory && dirSize && (
+                <InfoRow
+                  label="包含"
+                  value={`${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹`}
+                />
+              )}
+              {archiveFile && childCount > 0 && (
+                <InfoRow label="归档" value={`${childCount} 个项目`} />
+              )}
+              {info?.image && (
+                <InfoRow
+                  label="尺寸"
+                  value={`${info.image.width} × ${info.image.height}${
+                    info.image.format ? ` · ${info.image.format.toUpperCase()}` : ""
+                  }`}
+                />
+              )}
+              {info?.pdf?.pages && (
+                <InfoRow label="页数" value={`${info.pdf.pages} 页`} />
+              )}
+              {info?.readonly && <InfoRow label="属性" value="只读" />}
+              {info?.isLink && <InfoRow label="属性" value="链接" />}
+            </div>
 
             {listable && children && (
               children.length > 0 ? (
@@ -981,44 +601,6 @@ export function PreviewPanel() {
                 </div>
               )
             )}
-
-            {!hasInlinePreview && !textLoading && (
-              <p className="mt-4 text-[11px] leading-5 text-mac-muted">
-                没有可显示的内容预览，点击「打开」用默认应用查看。
-              </p>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1 border-t border-mac-line px-2 py-1.5">
-            <button
-              type="button"
-              onClick={() => void openEntry(entry)}
-              className={`${PANEL_BUTTON} font-medium text-mac-blue`}
-            >
-              打开
-            </button>
-            <button
-              type="button"
-              onClick={openProperties}
-              className={`${PANEL_BUTTON} text-mac-muted`}
-            >
-              简介
-            </button>
-            <button
-              type="button"
-              onClick={() => void reveal(entry.path)}
-              className={`${PANEL_BUTTON} text-mac-muted`}
-            >
-              定位
-            </button>
-            <button
-              type="button"
-              onClick={copyPath}
-              title="复制完整路径"
-              className={`${PANEL_BUTTON} text-mac-muted`}
-            >
-              复制路径
-            </button>
           </div>
         </div>
       )}

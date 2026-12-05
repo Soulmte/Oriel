@@ -1,48 +1,47 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Modal, Spinner } from "@heroui/react";
-import {
-  SFArrowUpRightSquare,
-  SFFolderFill,
-} from "sf-symbols-lib/dualtone";
+import { SFArrowUpRightSquare, SFFolderFill } from "sf-symbols-lib/dualtone";
+import { clsx } from "clsx";
 import type { EntryDto, FileInfoDto } from "@oriel/shared";
 import { api } from "../lib/api";
 import { useExplorer } from "../store/explorer";
-import { basename, formatBytes, formatDate, parentPath } from "../lib/format";
+import {
+  basename,
+  fileKindLabel,
+  formatBytes,
+  formatDate,
+  parentPath,
+} from "../lib/format";
 import { FileIcon } from "../lib/fileIcons";
+import { PathRow } from "./PathRow";
 
-const HEADER = "justify-start px-5 pb-0 pt-5";
-const BODY = "px-5 pb-0 pt-4";
-const FOOTER = "flex-nowrap justify-end gap-2 px-5 pb-4 pt-5";
+const BODY = "px-5 pb-0 pt-2.5";
+const FOOTER = "flex-nowrap justify-end gap-2 px-5 pb-4 pt-4";
 const BUTTON = "h-7 min-w-[72px] rounded-[6px] px-3 text-[12.5px] font-normal";
 const PRIMARY = `${BUTTON} bg-mac-blue text-white data-[hovered=true]:bg-mac-blue/90`;
 const SECONDARY = `${BUTTON} bg-mac-surface text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] data-[hovered=true]:bg-black/[0.04] dark:data-[hovered=true]:bg-white/[0.08]`;
 
-function kindLabel(path: string, kind: "file" | "directory"): string {
-  if (kind === "directory") return "文件夹";
-  const name = basename(path);
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return "文件";
-  return `${name.slice(dot + 1).toUpperCase()} 文件`;
-}
-
+/** Label on the left, right-aligned value — the same rhythm as the info pane. */
 function Row({
   label,
   value,
   mono,
+  title,
 }: {
   label: string;
   value: string;
   mono?: boolean;
+  title?: string;
 }) {
   return (
-    <div className="grid grid-cols-[76px_minmax(0,1fr)] items-start gap-3 py-[3px] text-[12px]">
-      <span className="text-mac-muted">{label}</span>
+    <div className="flex items-start gap-3 py-1.5">
+      <span className="shrink-0 pt-px text-[11px] text-mac-muted">{label}</span>
       <span
-        className={
-          mono
-            ? "select-text break-all font-mono text-[11px] leading-[18px] text-mac-text"
-            : "select-text break-words text-mac-text"
-        }
+        className={clsx(
+          "min-w-0 flex-1 select-text text-right text-[12px] leading-[17px] text-mac-text",
+          mono ? "break-all font-mono text-[11px] leading-4" : "break-words",
+        )}
+        title={title ?? value}
       >
         {value}
       </span>
@@ -65,6 +64,10 @@ export function PropertiesPanel({
   const entries = useExplorer((state) => state.entries);
   const results = useExplorer((state) => state.results);
   const reveal = useExplorer((state) => state.reveal);
+  const requestFolderSizes = useExplorer((state) => state.requestFolderSizes);
+  const dirSize = useExplorer((state) =>
+    paths.length === 1 ? state.folderSizes[paths[0]] : undefined,
+  );
 
   const [info, setInfo] = useState<FileInfoDto | null>(null);
   const [loading, setLoading] = useState(false);
@@ -94,6 +97,12 @@ export function PropertiesPanel({
     };
   }, [single]);
 
+  // Directories are measured by the same batched walker the info pane uses.
+  const isDirectory = info?.kind === "directory";
+  useEffect(() => {
+    if (single && isDirectory) requestFolderSizes([single]);
+  }, [single, isDirectory, requestFolderSizes]);
+
   // Multi-selection is aggregated from what the listing already knows, which
   // avoids one request per file for something like "select all".
   const known: EntryDto[] = useMemo(() => {
@@ -107,32 +116,32 @@ export function PropertiesPanel({
       .filter((entry): entry is EntryDto => Boolean(entry));
   }, [entries, paths, results, single]);
 
-  const multiTotal = useMemo(
-    () =>
-      known.reduce((sum, entry) => sum + (entry.kind === "file" ? entry.size : 0), 0),
-    [known],
-  );
+  const multi = useMemo(() => {
+    let files = 0;
+    let dirs = 0;
+    let bytes = 0;
+    for (const entry of known) {
+      if (entry.kind === "directory") dirs += 1;
+      else {
+        files += 1;
+        bytes += entry.size;
+      }
+    }
+    return { files, dirs, bytes, missing: paths.length - known.length };
+  }, [known, paths.length]);
 
   const name = single ? basename(single) : `${paths.length} 个项目`;
-  const directory =
-    single !== null
-      ? parentPath(single, platform)
-      : (() => {
+  // The shared parent is only needed for a multi-selection; a single entry
+  // shows its own full path, like Finder's Get Info.
+  const sharedParent =
+    single === null
+      ? (() => {
           const parents = new Set(
             paths.map((path) => parentPath(path, platform) ?? ""),
           );
           return parents.size === 1 ? [...parents][0] || null : null;
-        })();
-
-  const kind = single
-    ? kindLabel(single, info?.kind === "directory" ? "directory" : "file")
-    : "多个项目";
-
-  const size = single
-    ? info?.kind === "directory"
-      ? "—"
-      : formatBytes(info?.size ?? 0)
-    : formatBytes(multiTotal);
+        })()
+      : null;
 
   const hidden = single ? /(^|\\|\/)\./.test(single) : false;
 
@@ -153,73 +162,116 @@ export function PropertiesPanel({
       }
     : null;
 
+  const kind = iconEntry
+    ? fileKindLabel(iconEntry)
+    : `${multi.files} 个文件 · ${multi.dirs} 个文件夹`;
+
+  const attributes = [
+    info?.readonly ? "只读" : null,
+    info?.isLink ? "符号链接" : null,
+    hidden ? "隐藏" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  // A folder's size comes from the recursive walker, not from `stat`.
+  const sizeText = single
+    ? loading
+      ? "…"
+      : isDirectory
+        ? dirSize
+          ? `${formatBytes(dirSize.size)}${dirSize.partial ? "＋" : ""}`
+          : "正在计算…"
+        : formatBytes(info?.size ?? 0)
+    : "";
+
+  const sizeTitle =
+    isDirectory && dirSize
+      ? `${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹${
+          dirSize.partial ? "（已达扫描上限）" : ""
+        }`
+      : undefined;
+
   return (
     <>
-      <Modal.Header className={HEADER}>
-        <div className="flex min-w-0 items-center gap-3.5">
-          <span className="grid size-12 shrink-0 place-items-center rounded-[10px] bg-black/[0.05] dark:bg-white/[0.07]">
+      <Modal.Header className="justify-start px-5 pb-0 pt-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-12 shrink-0 place-items-center rounded-[11px] bg-black/[0.04] ring-1 ring-inset ring-black/[0.04] dark:bg-white/[0.06] dark:ring-white/[0.05]">
             {iconEntry ? (
               <FileIcon entry={iconEntry} size={30} />
             ) : (
               <SFFolderFill size={28} className="text-[var(--folder-tint)]" />
             )}
           </span>
-          <div className="min-w-0">
-            <Modal.Heading className="truncate text-left text-[14px] font-semibold text-mac-text">
+          <div className="min-w-0 flex-1">
+            <Modal.Heading className="truncate text-left text-[14px] font-semibold leading-5 text-mac-text">
               {name}
             </Modal.Heading>
-            <p className="mt-0.5 text-[11.5px] text-mac-muted">{kind}</p>
+            <p className="mt-0.5 truncate text-[11.5px] text-mac-muted">
+              {kind}
+            </p>
           </div>
-          {loading && <Spinner size="sm" className="ml-auto" />}
+          {loading && <Spinner size="sm" className="shrink-0" />}
         </div>
       </Modal.Header>
 
       <Modal.Body className={BODY}>
-        <Row label="大小" value={size} />
-        {single && info?.image && (
-          <Row
-            label="尺寸"
-            value={`${info.image.width} × ${info.image.height}`}
-          />
-        )}
-        <Row label="位置" value={directory ?? "—"} mono />
-        {single ? (
-          <>
-            <Row
-              label="创建时间"
-              value={info ? formatDate(info.birthtimeMs) : "—"}
-            />
-            <Row label="修改时间" value={info ? formatDate(info.mtimeMs) : "—"} />
-            <Row label="只读" value={info?.readonly ? "是" : "否"} />
-            {info?.isLink && <Row label="符号链接" value="是" />}
-          </>
-        ) : (
-          <>
-            <Row label="包含" value={`${paths.length} 个项目`} />
-            {known.length < paths.length && (
+        <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+          {single ? (
+            <>
+              <Row label="大小" value={sizeText} title={sizeTitle} />
+              {isDirectory && dirSize && (
+                <Row
+                  label="包含"
+                  value={`${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹`}
+                />
+              )}
+              {info?.image && (
+                <Row
+                  label="尺寸"
+                  value={`${info.image.width} × ${info.image.height}${
+                    info.image.format
+                      ? ` · ${info.image.format.toUpperCase()}`
+                      : ""
+                  }`}
+                />
+              )}
+              <PathRow value={single} copyText={single} copiedHint="已复制路径" />
               <Row
-                label="说明"
-                value={`其中 ${paths.length - known.length} 个条目不在当前列表中，未计入大小`}
+                label="创建"
+                value={info ? formatDate(info.birthtimeMs) : "—"}
               />
-            )}
-          </>
-        )}
-        {single && hidden && <Row label="可见性" value="隐藏" />}
-        <div className="mt-2 rounded-[8px] bg-black/[0.03] px-2.5 py-2 dark:bg-white/[0.05]">
-          <div className="flex items-start gap-2">
-            <p className="min-w-0 flex-1 select-text whitespace-pre-line break-all font-mono text-[10.5px] leading-[16px] text-mac-muted">
-              {paths.join("\n")}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(paths.join("\n"));
-              }}
-              className="shrink-0 text-[10.5px] text-mac-blue hover:underline"
-            >
-              复制
-            </button>
-          </div>
+              <Row label="修改" value={info ? formatDate(info.mtimeMs) : "—"} />
+              {info?.atimeMs ? (
+                <Row label="访问" value={formatDate(info.atimeMs)} />
+              ) : null}
+              {attributes && <Row label="属性" value={attributes} />}
+            </>
+          ) : (
+            <>
+              <Row
+                label="总计"
+                value={`${formatBytes(multi.bytes)}${
+                  multi.dirs > 0 ? " · 不含文件夹" : ""
+                }`}
+                title="只累加文件大小，文件夹未递归计算"
+              />
+              <PathRow
+                value={sharedParent ?? "多个位置"}
+                copyText={sharedParent ?? paths.join("\n")}
+                copiedHint={
+                  sharedParent ? "已复制路径" : `已复制 ${paths.length} 个路径`
+                }
+              />
+              <Row label="包含" value={`${paths.length} 个项目`} />
+              {multi.missing > 0 && (
+                <Row
+                  label="说明"
+                  value={`其中 ${multi.missing} 个条目不在当前列表中，未计入大小`}
+                />
+              )}
+            </>
+          )}
         </div>
       </Modal.Body>
 

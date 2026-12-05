@@ -3,6 +3,7 @@ import type { SFIconProps } from "sf-symbols-lib/dualtone";
 import {
   SFAppGrid,
   SFArrowClockwise,
+  SFChevronRight,
   SFDesktopcomputer,
   SFExternaldriveFill,
   SFFilmFill,
@@ -15,7 +16,6 @@ import {
   SFPhotoFill,
   SFTrashFill,
 } from "sf-symbols-lib/dualtone";
-import { Button } from "@heroui/react";
 import { clsx } from "clsx";
 import type { DriveKind } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
@@ -43,15 +43,36 @@ const DRIVE_ICONS: Record<DriveKind, { Icon: ComponentType<SFIconProps>; tint: s
   unknown: { Icon: SFExternaldriveFill, tint: "text-[#98989f]" },
 };
 
-const TILE_CLASS =
-  "group flex items-center gap-3 rounded-[12px] border border-mac-line/70 bg-black/[0.02] px-3.5 py-3 text-left " +
-  "transition-colors hover:bg-black/[0.045] dark:bg-white/[0.035] dark:hover:bg-white/[0.07]";
+const CARD =
+  "rounded-[10px] border border-mac-line bg-black/[0.015] text-left " +
+  "transition-colors duration-100 dark:bg-white/[0.025]";
+const CARD_HOVER =
+  "hover:bg-black/[0.04] dark:hover:bg-white/[0.06] " +
+  "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50";
+/** Icon tile inside cards: white chip on the tinted card, ring instead of shadow. */
+const ICON_TILE =
+  "grid size-8 shrink-0 place-items-center rounded-[8px] bg-mac-surface " +
+  "shadow-[0_0_0_1px_var(--color-mac-line)] dark:bg-white/[0.07]";
+const TOOL_BUTTON =
+  "inline-flex h-7 items-center gap-1.5 rounded-[6px] bg-mac-surface px-2.5 text-[12px] text-mac-text " +
+  "shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors duration-100 " +
+  "hover:bg-black/[0.04] dark:hover:bg-white/[0.08] " +
+  "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/50";
 
-function SectionHeading({ title, hint }: { title: string; hint?: string }) {
+function SectionHeading({
+  title,
+  hint,
+  action,
+}: {
+  title: string;
+  hint?: string;
+  action?: React.ReactNode;
+}) {
   return (
-    <div className="mb-2.5 flex items-baseline gap-2 px-0.5">
-      <h2 className="text-[12.5px] font-semibold text-mac-text">{title}</h2>
-      {hint && <span className="text-[11px] text-mac-muted">{hint}</span>}
+    <div className="mb-2 flex items-center gap-2 px-0.5">
+      <h2 className="text-[12px] font-semibold text-mac-text/85">{title}</h2>
+      {hint && <span className="text-[10.5px] text-mac-muted">{hint}</span>}
+      {action && <div className="ml-auto">{action}</div>}
     </div>
   );
 }
@@ -74,32 +95,36 @@ export function HomePage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-mac-surface">
-      <div className="mx-auto w-full max-w-[1040px] px-8 pb-12 pt-7">
+      <div className="mx-auto w-full max-w-[1040px] px-8 pb-14 pt-7">
         <header className="mb-7 flex items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-[22px] font-semibold tracking-[-0.01em] text-mac-text">
               首页
             </h1>
-            <p className="mt-1 truncate text-[12px] text-mac-muted">
+            <p className="mt-1 truncate text-[11.5px] text-mac-muted">
               {system?.hostname ? `${system.hostname} · ` : ""}
               常用位置、磁盘与最近打开
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button size="sm" variant="secondary" onPress={() => void openRecycle()}>
-              <SFTrashFill size={14} />
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              className={TOOL_BUTTON}
+              onClick={() => void openRecycle()}
+            >
+              <SFTrashFill size={13} className="text-mac-muted" />
               废纸篓
-            </Button>
-            <Button size="sm" variant="secondary" onPress={openSettings}>
-              <SFGearshapeFill size={14} />
+            </button>
+            <button type="button" className={TOOL_BUTTON} onClick={openSettings}>
+              <SFGearshapeFill size={13} className="text-mac-muted" />
               设置
-            </Button>
+            </button>
           </div>
         </header>
 
         <section className="mb-8">
-          <SectionHeading title="常用位置" hint="点击直接打开" />
-          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+          <SectionHeading title="常用位置" />
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {specials.map((folder) => {
               const spec = SPECIAL_ICONS[folder.icon] ?? {
                 Icon: SFFolderFill,
@@ -111,16 +136,16 @@ export function HomePage() {
                   type="button"
                   title={folder.path}
                   onClick={() => go(folder.path)}
-                  className={TILE_CLASS}
+                  className={clsx(CARD, CARD_HOVER, "flex items-center gap-3 px-3 py-2.5")}
                 >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-black/[0.05] dark:bg-white/[0.07]">
-                    <spec.Icon size={18} className={spec.tint} />
+                  <span className={ICON_TILE}>
+                    <spec.Icon size={16} className={spec.tint} />
                   </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-[12.5px] text-mac-text">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] font-medium text-mac-text">
                       {folder.name}
                     </span>
-                    <span className="block truncate text-[10.5px] text-mac-muted">
+                    <span className="mt-px block truncate text-[10.5px] text-mac-muted">
                       {folder.path}
                     </span>
                   </span>
@@ -131,18 +156,21 @@ export function HomePage() {
         </section>
 
         <section className="mb-8">
-          <div className="mb-2.5 flex items-baseline gap-3 px-0.5">
-            <h2 className="text-[12.5px] font-semibold text-mac-text">磁盘</h2>
-            <button
-              type="button"
-              onClick={() => void reloadDrives()}
-              className="flex items-center gap-1 text-[11px] text-mac-muted hover:text-mac-text"
-            >
-              <SFArrowClockwise size={11} />
-              刷新
-            </button>
-          </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          <SectionHeading
+            title="磁盘"
+            action={
+              <button
+                type="button"
+                title="重新读取磁盘容量"
+                onClick={() => void reloadDrives()}
+                className="flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10.5px] text-mac-muted transition-colors hover:bg-black/[0.05] hover:text-mac-text dark:hover:bg-white/[0.08]"
+              >
+                <SFArrowClockwise size={10} />
+                刷新
+              </button>
+            }
+          />
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             {drives.map((drive) => {
               const icon = DRIVE_ICONS[drive.kind] ?? DRIVE_ICONS.unknown;
               const percent =
@@ -152,35 +180,40 @@ export function HomePage() {
                 <button
                   key={drive.path}
                   type="button"
+                  title={drive.path}
                   onClick={() => go(drive.path)}
-                  className={clsx(TILE_CLASS, "flex-col items-stretch gap-2.5")}
+                  className={clsx(CARD, CARD_HOVER, "flex flex-col gap-2.5 px-3.5 py-3")}
                 >
-                  <span className="flex items-center gap-3">
-                    <span className="grid size-9 shrink-0 place-items-center rounded-[9px] bg-black/[0.05] dark:bg-white/[0.07]">
-                      <icon.Icon size={18} className={icon.tint} />
+                  <span className="flex items-start gap-3">
+                    <span className={ICON_TILE}>
+                      <icon.Icon size={16} className={icon.tint} />
                     </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12.5px] text-mac-text">
+                    <span className="min-w-0 flex-1 pt-px">
+                      <span className="block truncate text-[12.5px] font-medium text-mac-text">
                         {drive.label || drive.name}
                       </span>
-                      <span className="block truncate text-[10.5px] text-mac-muted">
-                        {drive.name} · 可用 {formatBytes(drive.free)} / 共{" "}
-                        {formatBytes(drive.total)}
+                      <span className="mt-px block truncate text-[10.5px] text-mac-muted">
+                        {drive.name} · 共 {formatBytes(drive.total)}
                       </span>
                     </span>
-                    <span
-                      className={clsx(
-                        "shrink-0 text-[11px] tabular-nums text-mac-muted",
-                        tight && "text-[#ff9f0a]",
-                      )}
-                    >
-                      {percent}%
+                    <span className="shrink-0 text-right">
+                      <span
+                        className={clsx(
+                          "block text-[12px] font-semibold tabular-nums",
+                          tight ? "text-[#ff9f0a]" : "text-mac-text",
+                        )}
+                      >
+                        {percent}%
+                      </span>
+                      <span className="block text-[10px] tabular-nums text-mac-muted">
+                        {formatBytes(drive.free)} 可用
+                      </span>
                     </span>
                   </span>
-                  <span className="h-[5px] overflow-hidden rounded-full bg-black/[0.09] dark:bg-white/12">
+                  <span className="h-[6px] overflow-hidden rounded-full bg-black/[0.07] dark:bg-white/[0.1]">
                     <span
                       className={clsx(
-                        "block h-full rounded-full",
+                        "block h-full rounded-full transition-[width] duration-300",
                         tight ? "bg-[#ff9f0a]" : "bg-mac-blue",
                       )}
                       style={{ width: `${Math.min(100, percent)}%` }}
@@ -193,13 +226,17 @@ export function HomePage() {
         </section>
 
         <section>
-          <SectionHeading title="最近打开" />
+          <SectionHeading
+            title="最近打开"
+            hint={recentFolders.length > 0 ? `${recentFolders.length} 个位置` : undefined}
+          />
           {recentFolders.length === 0 ? (
-            <p className="rounded-[12px] border border-dashed border-mac-line px-4 py-6 text-center text-[11.5px] text-mac-muted">
-              打开过的文件夹会出现在这里
-            </p>
+            <div className="flex flex-col items-center gap-1.5 rounded-[10px] border border-dashed border-mac-line px-4 py-8 text-center">
+              <SFFolderFill size={22} className="text-mac-muted/60" />
+              <p className="text-[11.5px] text-mac-muted">打开过的文件夹会出现在这里</p>
+            </div>
           ) : (
-            <div className="overflow-hidden rounded-[12px] border border-mac-line/70">
+            <div className="overflow-hidden rounded-[10px] border border-mac-line bg-black/[0.015] dark:bg-white/[0.025]">
               {recentFolders.map((path, index) => {
                 const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
                 return (
@@ -209,18 +246,28 @@ export function HomePage() {
                     title={path}
                     onClick={() => go(path)}
                     className={clsx(
-                      "flex w-full items-center gap-2.5 px-3.5 py-2 text-left transition-colors",
-                      "hover:bg-black/[0.04] dark:hover:bg-white/[0.06]",
-                      index > 0 && "border-t border-mac-line/60",
+                      "group grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1.45fr)_10px] items-center gap-3 px-3.5 py-2 text-left",
+                      "transition-colors duration-100 hover:bg-black/[0.04] dark:hover:bg-white/[0.06]",
+                      "outline-none focus-visible:bg-black/[0.04] dark:focus-visible:bg-white/[0.06]",
+                      index > 0 && "border-t border-mac-line/70",
                     )}
                   >
-                    <SFFolderFill size={15} className="shrink-0 text-[var(--folder-tint)]" />
-                    <span className="w-40 shrink-0 truncate text-[12.5px] text-mac-text">
-                      {name}
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <SFFolderFill
+                        size={14}
+                        className="shrink-0 text-[var(--folder-tint)]"
+                      />
+                      <span className="truncate text-[12.5px] text-mac-text">
+                        {name}
+                      </span>
                     </span>
-                    <span className="min-w-0 flex-1 truncate text-[11px] text-mac-muted">
+                    <span className="truncate text-right font-mono text-[10.5px] text-mac-muted">
                       {path}
                     </span>
+                    <SFChevronRight
+                      size={8}
+                      className="text-mac-muted opacity-0 transition-opacity group-hover:opacity-70"
+                    />
                   </button>
                 );
               })}

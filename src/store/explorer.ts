@@ -32,6 +32,8 @@ import {
 import type { ContextMenuPrefs } from "../lib/contextMenuPrefs";
 import { readCachedIcons, pruneCachedIcons, writeCachedIcons } from "../lib/iconCache";
 import type { CachedShellIcon } from "../lib/iconCache";
+import { powershellShell } from "../lib/terminal";
+import type { TerminalShell } from "../lib/terminal";
 import { restartService, takeStartupPaths } from "../lib/system";
 import { paneBridge } from "../lib/paneBridge";
 import {
@@ -56,6 +58,22 @@ import {
   scheduleFolderViewsFlush,
 } from "../lib/folderViews";
 import type { AppearancePrefs } from "../lib/appearance";
+import { clearFilters, SEARCH_RESULT_LIMIT } from "../lib/searchQuery";
+import {
+  composeSearchQuery,
+  EMPTY_SEARCH_FILTERS,
+} from "../lib/searchFilters";
+import type { SearchFilters } from "../lib/searchFilters";
+
+export type MoveDirection =
+  | "up"
+  | "down"
+  | "left"
+  | "right"
+  | "home"
+  | "end"
+  | "pageup"
+  | "pagedown";
 
 export type DialogState =
   | { kind: "new-folder" }
@@ -74,6 +92,7 @@ export type DialogState =
   | { kind: "error"; message: string }
   | { kind: "confirm-remove"; paths: string[]; permanent: boolean }
   | { kind: "confirm-purge"; ids: string[]; all: boolean }
+  | { kind: "confirm-close-tab"; tabId: string; message: string }
   | { kind: "properties"; paths: string[] }
   | { kind: "locks"; path: string }
   | {
@@ -162,8 +181,19 @@ interface ExplorerState {
   tabs: TabState[];
   activeTabId: string;
   openTab: (path?: string) => void;
-  closeTab: (id: string) => void;
+  closeTab: (id: string, force?: boolean) => void;
+  /** Closes several tabs; the active one is closed last so the switch happens once. */
+  closeTabs: (ids: string[]) => void;
   switchTab: (id: string) => void;
+  /** Reorders the tab strip without changing the active tab. */
+  moveTab: (id: string, toIndex: number) => void;
+  /** Restores the last session's tab paths (called once after init). */
+  restoreTabSession: () => Promise<void>;
+  /** Persist the open tab paths between launches. */
+  restoreTabs: boolean;
+  setRestoreTabs: (value: boolean) => void;
+  /** True once init has had a chance to restore the previous session. */
+  tabsReady: boolean;
 
   selected: string[];
   anchor: string | null;
@@ -177,6 +207,13 @@ interface ExplorerState {
   selectByPrefix: (prefix: string) => void;
 
   view: ViewMode;
+  /** Grid columns, published by FileGrid so arrow keys can move by row. */
+  gridColumns: number;
+  setGridColumns: (columns: number) => void;
+  /** Moves the keyboard cursor; `extend` keeps the anchor for Shift+Arrow. */
+  moveCursor: (direction: MoveDirection, extend?: boolean) => void;
+  /** Ctrl+D: copies the selection next to itself with fresh names. */
+  duplicateSelection: () => Promise<void>;
   sortKey: SortKey;
   sortDir: SortDirection;
   groupKey: GroupKey;
@@ -212,7 +249,7 @@ interface ExplorerState {
   /** Ask before sending items to the recycle bin. */
   confirmDelete: boolean;
   setConfirmDelete: (value: boolean) => void;
-  /** Float a quick-action bar when something is selected. */
+  /** Show selection actions inline in the status bar. */
   selectionBar: boolean;
   setSelectionBar: (value: boolean) => void;
   /** Windows-style checkboxes on every entry for touch/mouse multi-select. */
@@ -224,10 +261,15 @@ interface ExplorerState {
   /** Which optional list columns are visible. */
   listColumns: ListColumnKey[];
   setListColumns: (value: ListColumnKey[]) => void;
-  /** Finder-style preview panel on the right edge. */
+  /** Finder-style info panel on the right edge. */
   previewOpen: boolean;
   togglePreview: () => void;
   setPreviewOpen: (open: boolean) => void;
+
+  /** Quick Look overlay opened with Space. Not persisted: it is a transient
+   * overlay rather than a layout preference. */
+  quickLookOpen: boolean;
+  setQuickLookOpen: (open: boolean) => void;
 
   /** Background copy/move tasks keyed by id. */
   tasks: Record<string, TaskProgressDto>;
@@ -275,6 +317,14 @@ interface ExplorerState {
   emptyRecycle: () => Promise<void>;
 
   query: string;
+  /** Free text shown in the search field; filters are kept separately. */
+  searchText: string;
+  /** Filters chosen from the toolbar, composed into `query` for the API. */
+  searchFilters: SearchFilters;
+  setSearchFilters: (filters: SearchFilters) => void;
+  clearSearchFilters: () => void;
+  /** Clears the free text, filters and any streamed results. */
+  clearSearch: () => void;
   /** How wide search reaches: the open folder, its disk, or every drive. */
   searchScope: SearchScope;
   results: EntryDto[] | null;
@@ -284,6 +334,10 @@ interface ExplorerState {
   searchScanned: number;
   /** The search stopped on its time budget instead of on its result limit. */
   searchTimedOut: boolean;
+  /** The walker hit its safety cap before covering the whole scope. */
+  searchScanCapped: boolean;
+  /** The result list hit its size cap, or path matches overflowed. */
+  searchLimitReached: boolean;
 
   clipboard: ClipboardState | null;
   shellIcons: Record<string, string>;
@@ -397,7 +451,7 @@ interface ExplorerState {
     content?: string,
     template?: "docx" | "xlsx" | "pptx",
   ) => Promise<boolean>;
-  openTerminal: () => Promise<void>;
+  openTerminal: (shell?: TerminalShell, targetPath?: string) => Promise<void>;
   renameEntry: (name: string) => Promise<boolean>;
   /** Applies an already-previewed batch rename (paths + final names). */
   batchRename: (items: Array<{ path: string; name: string }>) => Promise<boolean>;
@@ -463,6 +517,8 @@ function startHealthWatch(
 }
 
 const LAST_PATH_KEY = "oriel:last-path";
+/** Tab paths only: history and selection are rebuilt when the session starts. */
+export const TABS_KEY = "oriel:tabs";
 const RECENT_KEY = "oriel:recent-folders";
 
 function readRecentFolders(): string[] {
@@ -563,7 +619,6 @@ export const SHELL_ICON_EXTENSIONS = new Set([
   "djvu",
   "zip",
   "rar",
-  "7z",
 ]);
 
 const PREF = {
@@ -572,6 +627,7 @@ const PREF = {
   sortDir: "oriel:pref-sort-dir",
   showHidden: "oriel:pref-show-hidden",
   startLocation: "oriel:pref-start-location",
+  restoreTabs: "oriel:pref-restore-tabs",
   sidebarFavorites: "oriel:pref-sidebar-favorites",
   singleClickOpen: "oriel:pref-single-click-open",
   confirmDelete: "oriel:pref-confirm-delete",
@@ -654,6 +710,29 @@ function closeSearchStream(): void {
     clearTimeout(searchTimer);
     searchTimer = undefined;
   }
+}
+
+/** Name hits rank above path hits; both streams feed one bounded list. */
+function mergeSearchResults(
+  names: EntryDto[],
+  paths: EntryDto[],
+  limit = SEARCH_RESULT_LIMIT,
+): EntryDto[] {
+  const merged: EntryDto[] = [];
+  const seen = new Set<string>();
+  for (const entry of names) {
+    if (seen.has(entry.path)) continue;
+    seen.add(entry.path);
+    merged.push(entry);
+    if (merged.length >= limit) return merged;
+  }
+  for (const entry of paths) {
+    if (seen.has(entry.path)) continue;
+    seen.add(entry.path);
+    merged.push(entry);
+    if (merged.length >= limit) return merged;
+  }
+  return merged;
 }
 
 /** Split panes keep their own listing, so a global transfer must tell them
@@ -756,6 +835,7 @@ const taskSamples = new Map<string, { at: number; bytes: number }>();
 /** Undo descriptors and destinations for in-flight tasks. */
 const pendingUndo = new Map<string, UndoAction>();
 const pendingTarget = new Map<string, string>();
+const pendingSources = new Map<string, string[]>();
 
 /**
  * While a write to the system clipboard is in flight it still holds the
@@ -906,12 +986,14 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   tabs: [],
   activeTabId: "",
+  tabsReady: false,
 
   selected: [],
   anchor: null,
   renamingPath: null,
 
   view: readString(PREF.view, "grid", ["grid", "list"]),
+  gridColumns: 1,
   sortKey: readString(PREF.sortKey, "name", ["name", "date", "size", "kind"]),
   sortDir: readString(PREF.sortDir, "asc", ["asc", "desc"]),
   groupKey: readString(PREF.group, "none", ["none", "name", "kind", "date", "size"]),
@@ -920,6 +1002,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   pendingScrollTop: null,
   showHidden: readBoolean(PREF.showHidden, false),
   startLocation: readString(PREF.startLocation, "last", ["last", "home", "start"]),
+  restoreTabs: readBoolean(PREF.restoreTabs, true),
   sidebarFavorites: readBoolean(PREF.sidebarFavorites, true),
   singleClickOpen: readBoolean(PREF.singleClickOpen, false),
   confirmDelete: readBoolean(PREF.confirmDelete, true),
@@ -928,17 +1011,22 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   showThumbnails: readBoolean(PREF.showThumbnails, true),
   listColumns: readListColumns(),
   previewOpen: readBoolean(PREF.preview, true),
+  quickLookOpen: false,
 
   recycle: { items: [], total: 0, loading: false, skippedDrives: [] },
   recentFolders: readRecentFolders(),
 
   query: "",
+  searchText: "",
+  searchFilters: EMPTY_SEARCH_FILTERS,
   searchScope: readSearchScope(),
   results: null,
   searching: false,
   searchScanned: 0,
   searchTimedOut: false,
   searchTruncated: false,
+  searchScanCapped: false,
+  searchLimitReached: false,
 
   clipboard: null,
   shellIcons: {},
@@ -1020,7 +1108,11 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       // Opening a folder from Explorer always wins over the start page.
       if (!startupPath && get().startLocation === "start") {
         set({ route: "home" });
+      } else if (!startupPath && get().startLocation === "last" && get().restoreTabs) {
+        // Rebuild the previous tab strip after the first listing has painted.
+        await get().restoreTabSession();
       }
+      set({ tabsReady: true });
     } catch (error) {
       initStarted = false;
       set({
@@ -1045,7 +1137,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     const seq = (navSeq += 1);
     closeSearchStream();
     searchSeq += 1;
-    set({ loading: true, error: null, query: "", results: null, searching: false });
+    set({ loading: true, error: null, query: "", searchText: "", searchFilters: EMPTY_SEARCH_FILTERS, results: null, searching: false });
 
     try {
       const response = await api.list(target, get().showHidden);
@@ -1134,6 +1226,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
           selected: [],
           anchor: null,
           renamingPath: null,
+          quickLookOpen: false,
           paneActivePath: response.path,
           recentFolders,
           history,
@@ -1151,10 +1244,22 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       void get().loadShellIcons(response.entries);
       connectEvents(response.path);
 
-      // Warm the two menu kinds the user is most likely to right-click next.
+      // Warm the menu kinds the user is most likely to right-click next: the
+      // folder plus one probe per distinct extension in view. Probing costs a
+      // few hundred ms the first time, and a late arrival used to reflow an
+      // open menu under the cursor.
       warmShellVerbs({ path: response.path, kind: "directory", ext: "" });
-      const firstFile = response.entries.find((entry) => entry.kind === "file");
-      if (firstFile) warmShellVerbs(firstFile);
+      const warmed = new Set<string>(["dir"]);
+      let warmDelay = 120;
+      for (const entry of response.entries) {
+        if (entry.kind !== "file") continue;
+        const key = shellVerbKey(entry);
+        if (warmed.has(key)) continue;
+        warmed.add(key);
+        if (warmed.size > 6) break;
+        window.setTimeout(() => warmShellVerbs(entry), warmDelay);
+        warmDelay += 220;
+      }
     } catch (error) {
       if (seq !== navSeq) return;
       const offline =
@@ -1216,10 +1321,38 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     void get().navigate(target, { history: "none" });
   },
 
-  closeTab(id) {
+  closeTab(id, force = false) {
     const state = get();
     const index = state.tabs.findIndex((tab) => tab.id === id);
     if (index < 0) return;
+
+    // A transfer keeps running after the tab closes, so ask first when the tab
+    // is the source or destination of one.
+    if (!force) {
+      const platform = state.system?.platform ?? "win32";
+      const tab = state.tabs[index];
+      const busy = Object.values(state.tasks).some((task) => {
+        if (!["queued", "running", "paused"].includes(task.status)) return false;
+        const target = pendingTarget.get(task.id);
+        if (target && samePath(target, tab.path, platform)) return true;
+        return (pendingSources.get(task.id) ?? []).some(
+          (source) =>
+            samePath(source, tab.path, platform) ||
+            samePath(parentPath(source, platform) ?? "", tab.path, platform),
+        );
+      });
+      if (busy) {
+        set({
+          dialog: {
+            kind: "confirm-close-tab",
+            tabId: id,
+            message:
+              "这个标签页有正在进行的传输。关闭标签页不会中断传输，它会在操作中心继续，仍要关闭吗？",
+          },
+        });
+        return;
+      }
+    }
 
     // Closing the last tab leaves the file browser and returns to the start
     // page; the next navigation opens a fresh tab.
@@ -1235,6 +1368,94 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
     const next = remaining[Math.min(index, remaining.length - 1)];
     get().switchTab(next.id);
+  },
+
+  closeTabs(ids) {
+    const wanted = new Set(ids);
+    if (wanted.size === 0) return;
+    const active = get().activeTabId;
+    // Non-active tabs first: closing them only filters the strip, and closing
+    // the active one last lets `closeTab` pick a replacement exactly once.
+    const order = [
+      ...get()
+        .tabs.filter((tab) => tab.id !== active && wanted.has(tab.id))
+        .map((tab) => tab.id),
+      ...(wanted.has(active) ? [active] : []),
+    ];
+    for (const id of order) get().closeTab(id);
+  },
+
+  moveTab(id, toIndex) {
+    const state = get();
+    const from = state.tabs.findIndex((tab) => tab.id === id);
+    if (from < 0) return;
+    const next = [...state.tabs];
+    const [tab] = next.splice(from, 1);
+    if (!tab) return;
+    const target = Math.max(0, Math.min(next.length, toIndex));
+    next.splice(target, 0, tab);
+    set({ tabs: next });
+  },
+
+  async restoreTabSession() {
+    let saved: { activePath?: string; paths?: string[] } | null = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(TABS_KEY) ?? "null");
+    } catch {
+      return;
+    }
+    const paths = (saved?.paths ?? [])
+      .filter(
+        (path): path is string => typeof path === "string" && path.trim().length > 0,
+      )
+      .slice(0, 12);
+    if (paths.length === 0) return;
+
+    const checks = await Promise.all(
+      paths.map(async (path) => {
+        try {
+          const resolved = await api.resolvePath(path);
+          return resolved.exists ? resolved.path : null;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const valid = checks.filter((path): path is string => Boolean(path));
+    if (valid.length === 0) return;
+
+    const state = get();
+    const platform = state.system?.platform ?? "win32";
+    const tabs: TabState[] = valid.map((path) => ({
+      id: newTabId(),
+      path,
+      history: [path],
+      historyIndex: 0,
+      view: state.view,
+      sortKey: state.sortKey,
+      sortDir: state.sortDir,
+      groupKey: state.groupKey,
+      selected: [],
+    }));
+    const activeIndex = Math.max(
+      0,
+      valid.findIndex((path) => samePath(path, saved?.activePath ?? "", platform)),
+    );
+    const active = tabs[activeIndex] ?? tabs[0];
+    set({ tabs, activeTabId: active.id, selected: [], anchor: null });
+    await get().navigate(active.path, { history: "replace" });
+  },
+
+  setRestoreTabs(value) {
+    set({ restoreTabs: value });
+    writePreference(PREF.restoreTabs, value);
+    if (!value) {
+      try {
+        localStorage.removeItem(TABS_KEY);
+      } catch {
+        // Ignore storage failures.
+      }
+    }
   },
 
   switchTab(id) {
@@ -1450,6 +1671,11 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.preview, open);
   },
 
+  setQuickLookOpen(open) {
+    if (get().quickLookOpen === open) return;
+    set({ quickLookOpen: open });
+  },
+
   setStartLocation(value) {
     set({ startLocation: value });
     writePreference(PREF.startLocation, value);
@@ -1498,6 +1724,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       sortDir: "asc",
       showHidden: false,
       startLocation: "last",
+      restoreTabs: true,
       groupKey: "none",
       sidebarFavorites: true,
       singleClickOpen: false,
@@ -1513,6 +1740,12 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.sortDir, "asc");
     writePreference(PREF.showHidden, false);
     writePreference(PREF.startLocation, "last");
+    writePreference(PREF.restoreTabs, true);
+    try {
+      localStorage.removeItem(TABS_KEY);
+    } catch {
+      // Ignore storage failures.
+    }
     writePreference(PREF.sidebarFavorites, true);
     writePreference(PREF.singleClickOpen, false);
     writePreference(PREF.confirmDelete, true);
@@ -1533,6 +1766,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
       searchScanned: 0,
@@ -1555,6 +1790,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
       searchScanned: 0,
@@ -1577,6 +1814,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
       searchScanned: 0,
@@ -1599,6 +1838,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
       searchScanned: 0,
@@ -1621,6 +1862,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
       searchScanned: 0,
@@ -1643,6 +1886,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
     });
@@ -1664,6 +1909,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       contextMenu: null,
       dialog: null,
       query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
       results: null,
       searching: false,
     });
@@ -1823,7 +2070,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   },
 
   clearSelection() {
-    set({ selected: [], anchor: null });
+    set({ selected: [], anchor: null, quickLookOpen: false });
   },
 
   moveSelection(delta) {
@@ -1838,6 +2085,75 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     const nextIndex = Math.max(0, Math.min(list.length - 1, index + delta));
     const next = list[nextIndex];
     if (next) set({ selected: [next.path], anchor: next.path });
+  },
+
+  setGridColumns(columns) {
+    if (get().gridColumns !== columns) set({ gridColumns: columns });
+  },
+
+  moveCursor(direction, extend = false) {
+    const state = get();
+    const list = ordered(state);
+    if (list.length === 0) return;
+
+    // In a grid, up/down jump a whole row; left/right still move one item.
+    const columns = state.view === "grid" ? Math.max(1, state.gridColumns) : 1;
+    const page = state.view === "grid" ? Math.max(1, columns * 4) : 14;
+    const indexes = state.selected
+      .map((path) => list.findIndex((entry) => entry.path === path))
+      .filter((index) => index >= 0);
+
+    if (indexes.length === 0) {
+      const first = list[0];
+      if (first) set({ selected: [first.path], anchor: first.path });
+      return;
+    }
+
+    let index: number;
+    switch (direction) {
+      case "home":
+        index = 0;
+        break;
+      case "end":
+        index = list.length - 1;
+        break;
+      case "pageup":
+        index = Math.min(...indexes) - page;
+        break;
+      case "pagedown":
+        index = Math.max(...indexes) + page;
+        break;
+      default: {
+        const step =
+          direction === "up"
+            ? -columns
+            : direction === "down"
+              ? columns
+              : direction === "left"
+                ? -1
+                : 1;
+        // Shift+Arrow keeps the anchor; the moving end is the min/max index.
+        const base = step < 0 ? Math.min(...indexes) : Math.max(...indexes);
+        index = base + step;
+      }
+    }
+
+    const target = list[Math.max(0, Math.min(list.length - 1, index))];
+    if (!target) return;
+    if (extend) state.selectRange(target.path);
+    else set({ selected: [target.path], anchor: target.path });
+  },
+
+  async duplicateSelection() {
+    const state = get();
+    if (state.selected.length === 0 || !state.path) return;
+    if (isArchivePath(state.path)) {
+      state.notify("归档内容只读，请先解压到文件夹");
+      return;
+    }
+    if (state.layout !== "1") return;
+    // "rename" keeps both files instead of opening the conflict dialog.
+    await get().submitTransfer("copy", [...state.selected], state.path, "rename");
   },
 
   async extractArchive(target, mode) {
@@ -1926,18 +2242,54 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       // Remembering the scope is best effort.
     }
     // Re-run the current search under the new scope.
-    if (get().query.trim()) get().setQuery(get().query);
+    if (get().query.trim()) get().setQuery(get().searchText);
+  },
+
+  setSearchFilters(filters) {
+    set({ searchFilters: filters });
+    // Reuses the debounce, stream teardown and result reset in setQuery.
+    get().setQuery(get().searchText);
+  },
+
+  clearSearchFilters() {
+    const text = clearFilters(get().searchText);
+    set({ searchFilters: EMPTY_SEARCH_FILTERS });
+    get().setQuery(text);
+  },
+
+  clearSearch() {
+    closeSearchStream();
+    searchSeq += 1;
+    set({
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
+      query: "",
+      results: null,
+      searching: false,
+      searchTruncated: false,
+      searchScanned: 0,
+      searchTimedOut: false,
+      searchScanCapped: false,
+      searchLimitReached: false,
+    });
   },
 
   stopSearch() {
     closeSearchStream();
     searchSeq += 1;
     // Keep what was already found; the header marks it as partial.
-    set({ searching: false, searchTruncated: true });
+    set({
+      searching: false,
+      searchTruncated: true,
+      searchTimedOut: false,
+      searchScanCapped: false,
+      searchLimitReached: false,
+    });
   },
 
-  setQuery(query) {
-    set({ query });
+  setQuery(text) {
+    const query = composeSearchQuery(text, get().searchFilters);
+    set({ searchText: text, query });
 
     // Typing another character aborts the previous walk on the server: the
     // EventSource is the cancellation channel, not just a delivery channel.
@@ -1952,11 +2304,20 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
         searchTruncated: false,
         searchScanned: 0,
         searchTimedOut: false,
+        searchScanCapped: false,
+        searchLimitReached: false,
       });
       return;
     }
 
-    set({ searching: true, searchTruncated: false, searchScanned: 0, searchTimedOut: false });
+    set({
+      searching: true,
+      searchTruncated: false,
+      searchScanned: 0,
+      searchTimedOut: false,
+      searchScanCapped: false,
+      searchLimitReached: false,
+    });
 
     searchTimer = setTimeout(() => {
       const pathAtStart = get().path;
@@ -1966,6 +2327,18 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       }
 
       const collected: EntryDto[] = [];
+      const pathCollected: EntryDto[] = [];
+      // Batches arrive every 16 hits; repainting on each one is wasted work
+      // once the list is in the thousands. Coalesce to ~80 ms.
+      let publishTimer: ReturnType<typeof setTimeout> | undefined;
+      const publish = () => {
+        if (publishTimer) return;
+        publishTimer = setTimeout(() => {
+          publishTimer = undefined;
+          if (seq !== searchSeq || get().path !== pathAtStart) return;
+          set({ results: mergeSearchResults(collected, pathCollected) });
+        }, 80);
+      };
       const source = new EventSource(
         api.searchStreamUrl(pathAtStart, trimmed, get().showHidden, get().searchScope),
       );
@@ -1983,9 +2356,22 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
         try {
           const payload = JSON.parse((event as MessageEvent).data) as SearchMatchEvent;
           collected.push(...payload.entries);
-          set({ results: [...collected] });
+          publish();
         } catch {
           // Malformed batch: the final `done` event still reports the total.
+        }
+      });
+
+      // Lower-priority hits found through folder names. They still render live
+      // but stay below every name match.
+      source.addEventListener("path-matches", (event) => {
+        if (isStale()) return;
+        try {
+          const payload = JSON.parse((event as MessageEvent).data) as SearchMatchEvent;
+          pathCollected.push(...payload.entries);
+          publish();
+        } catch {
+          // Ignore a malformed batch.
         }
       });
 
@@ -2008,17 +2394,32 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
         if (isStale()) return;
         try {
           const payload = JSON.parse((event as MessageEvent).data) as SearchDoneEvent;
+          if (publishTimer) {
+            clearTimeout(publishTimer);
+            publishTimer = undefined;
+          }
+          const merged = mergeSearchResults(collected, pathCollected);
           set({
-            results: [...collected],
+            results: merged,
             searching: false,
             searchTruncated: payload.truncated,
             searchTimedOut: payload.timedOut,
+            searchScanCapped: Boolean(payload.scanCapped),
+            searchLimitReached: Boolean(payload.limitReached || payload.pathOverflow),
             searchScanned: payload.scanned,
           });
+          void get().loadShellIcons(merged);
         } catch {
-          set({ results: [...collected], searching: false });
+          const merged = mergeSearchResults(collected, pathCollected);
+          set({
+            results: merged,
+            searching: false,
+            searchTruncated: false,
+            searchScanCapped: false,
+            searchLimitReached: false,
+          });
+          void get().loadShellIcons(merged);
         }
-        void get().loadShellIcons(collected);
       });
 
       source.addEventListener("failed", (event) => {
@@ -2033,7 +2434,13 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
         } catch {
           // Ignore.
         }
-        set({ searching: false, results: [], searchTruncated: false });
+        set({
+          searching: false,
+          results: [],
+          searchTruncated: false,
+          searchScanCapped: false,
+          searchLimitReached: false,
+        });
         get().notify(message);
       });
 
@@ -2048,7 +2455,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
           get().notify("无法连接本地文件服务，请确认 REST 服务已启动");
         }
       };
-    }, 280);
+    }, 200);
   },
 
   copySelection(mode) {
@@ -2198,6 +2605,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       });
 
       pendingTarget.set(task.id, target);
+      pendingSources.set(task.id, [...paths]);
       watchTask(task.id, get);
       if (get().layout !== "1") refreshPanesSoon();
 
@@ -2319,6 +2727,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     pendingUndo.delete(task.id);
     const target = pendingTarget.get(task.id);
     pendingTarget.delete(task.id);
+    pendingSources.delete(task.id);
 
     if (task.status === "done") {
       if (undo) get().pushUndo(undo);
@@ -2517,14 +2926,14 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     }
   },
 
-  async openTerminal() {
-    const { path } = get();
+  async openTerminal(shell, targetPath) {
+    const path = targetPath || get().path;
     if (!path || isArchivePath(path)) {
       get().notify("归档内不能打开终端");
       return;
     }
     try {
-      await api.openTerminal(path);
+      await api.openTerminal(path, shell ?? powershellShell());
     } catch (error) {
       get().notify(errorMessage(error));
     }
@@ -2744,22 +3153,21 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
     const key = shellVerbKey(menu.entry);
     const cached = shellVerbCache.get(key);
-    if (cached) {
-      set({ contextMenu: menu, shellVerbs: cached });
-      return;
-    }
 
-    // Unknown kind: ask the shell first and open the finished menu, so the user
-    // never sees the menu flip from "no shell items" to "with shell items".
+    // Open immediately at the pointer. Shell verbs are fetched by COM and can
+    // take hundreds of milliseconds; waiting for them made the menu feel like
+    // it was lagging behind the cursor. They stream in a moment later.
+    set({ contextMenu: menu, shellVerbs: cached ?? [] });
+    if (cached) return;
+
     void listShellVerbs(menu.entry.path)
       .then((verbs) => {
         rememberShellVerbs(key, verbs);
         if (seq !== contextMenuSeq) return;
-        set({ contextMenu: menu, shellVerbs: verbs });
+        set({ shellVerbs: verbs });
       })
       .catch(() => {
-        if (seq !== contextMenuSeq) return;
-        set({ contextMenu: menu, shellVerbs: [] });
+        // No verbs is a valid outcome; the menu is already on screen.
       });
   },
 

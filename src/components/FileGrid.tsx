@@ -193,7 +193,14 @@ function GridTile({
   );
 }
 
-export function FileGrid({ entries }: { entries: EntryDto[] }) {
+export function FileGrid({
+  entries,
+  preserveOrder = false,
+}: {
+  entries: EntryDto[];
+  /** Search results arrive already ranked; do not re-sort them locally. */
+  preserveOrder?: boolean;
+}) {
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
   const path = useExplorer((state) => state.path);
@@ -206,12 +213,16 @@ export function FileGrid({ entries }: { entries: EntryDto[] }) {
   const appearance = useExplorer((state) => state.appearance);
   const rememberedScroll = useExplorer((state) => state.pendingScrollTop);
   const rememberScrollTop = useExplorer((state) => state.rememberScrollTop);
+  const setGridColumns = useExplorer((state) => state.setGridColumns);
 
   const metrics = useMemo(() => metricsFor(appearance.gridSize), [appearance.gridSize]);
 
   const list = useMemo(
-    () => sortEntriesCached(entries, sortKey, sortDir),
-    [entries, sortKey, sortDir],
+    () =>
+      preserveOrder
+        ? entries
+        : sortEntriesCached(entries, sortKey, sortDir),
+    [entries, preserveOrder, sortKey, sortDir],
   );
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
@@ -249,6 +260,11 @@ export function FileGrid({ entries }: { entries: EntryDto[] }) {
     observer.observe(node);
     return () => observer.disconnect();
   }, [ref, metrics.itemWidth]);
+
+  // Publish the live column count so Shift+Arrow can move by a row.
+  useEffect(() => {
+    setGridColumns(columns);
+  }, [columns, setGridColumns]);
 
   // Keep the selected entry visible without relying on it being rendered.
   const selectionEffect = useCallback(() => {

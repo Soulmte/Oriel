@@ -319,16 +319,84 @@ pub fn reveal_in_system(target: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn open_terminal(target: &str) -> Result<()> {
+/// Opens a shell in `target`. `shell` is `powershell5` / `powershell7` / `cmd`
+/// or `cmd-admin`; PowerShell 7 falls back to the built-in 5 when `pwsh.exe`
+/// is not installed.
+pub fn open_terminal(target: &str, shell: &str) -> Result<()> {
     entry::stat(target)?;
+
+    let admin = shell == "cmd-admin";
+    let program = match shell {
+        "cmd" | "cmd-admin" => "cmd.exe",
+        "powershell7" if command_exists("pwsh.exe") => "pwsh.exe",
+        _ => "powershell.exe",
+    };
+
+    if admin {
+        return spawn_elevated(program, &format!("/k cd /d \"{target}\""), target);
+    }
+
+    // Windows Terminal first: tabs and the user's theme. `-d` is the starting
+    // directory, so the shell needs no Set-Location command of its own.
     let started = std::process::Command::new("wt.exe")
-        .args(["-d", target])
+        .args(["-d", target, program])
         .spawn();
-    if started.is_err() {
-        let _ = std::process::Command::new("powershell.exe")
-            .args(["-NoExit", "-Command", &format!("Set-Location -LiteralPath '{target}'")])
-            .current_dir(target)
-            .spawn();
+    if started.is_ok() {
+        return Ok(());
+    }
+
+    std::process::Command::new(program)
+        .current_dir(target)
+        .spawn()
+        .map_err(|error| CoreError::internal(format!("无法启动 {program}：{error}")))?;
+    Ok(())
+}
+
+/// `where.exe` exits non-zero when the program is not on PATH.
+fn command_exists(program: &str) -> bool {
+    std::process::Command::new("where.exe")
+        .arg(program)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Starts `program` through the shell's `runas` verb, so Windows shows the UAC
+/// prompt and the console runs elevated.
+fn spawn_elevated(program: &str, arguments: &str, directory: &str) -> Result<()> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_NOCLOSEPROCESS};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide = |value: &str| -> Vec<u16> {
+        value.encode_utf16().chain(std::iter::once(0)).collect()
+    };
+    let verb = wide("runas");
+    let file = wide(program);
+    let params = wide(arguments);
+    let dir = wide(directory);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(dir.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe { ShellExecuteExW(&mut info) }.map_err(|error| {
+        CoreError::internal(format!(
+            "无法以管理员身份启动命令提示符（{error}）"
+        ))
+    })?;
+    if !info.hProcess.is_invalid() {
+        unsafe {
+            let _ = CloseHandle(info.hProcess);
+        }
     }
     Ok(())
 }

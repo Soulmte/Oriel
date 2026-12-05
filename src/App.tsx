@@ -3,6 +3,7 @@ import { useExplorer } from "./store/explorer";
 import { isTauri } from "./lib/window";
 import type { StartupTarget } from "./lib/system";
 import { useShortcuts } from "./hooks/useShortcuts";
+import { useTabPersistence } from "./hooks/useTabPersistence";
 import { useClipboardSync } from "./hooks/useClipboardSync";
 import { useAppearanceEffects } from "./hooks/useAppearanceEffects";
 import { useNativeDrop } from "./hooks/useNativeDrop";
@@ -10,11 +11,9 @@ import { AppProviders } from "./components/AppProviders";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { Toolbar } from "./components/Toolbar";
-import { TabBar } from "./components/TabBar";
-import { Breadcrumbs } from "./components/Breadcrumbs";
 import { ContentArea } from "./components/ContentArea";
-import { SelectionBar } from "./components/SelectionBar";
 import { PreviewPanel } from "./components/PreviewPanel";
+import { QuickLook } from "./components/QuickLook";
 import { StatusBar } from "./components/StatusBar";
 import { ContextMenuLayer } from "./components/ContextMenuLayer";
 import { Dialogs } from "./components/Dialogs";
@@ -77,6 +76,7 @@ function ExplorerShell() {
   }, []);
 
   useShortcuts();
+  useTabPersistence();
   useClipboardSync();
   useAppearanceEffects();
   useNativeDrop();
@@ -108,14 +108,10 @@ function ExplorerShell() {
             </>
           ) : (
             <>
-              <TabBar />
               <Toolbar />
-              <Breadcrumbs />
               <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-                {/* The bar is centred over the listing, never over the preview pane. */}
-                <div className="relative flex min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1">
                   <ContentArea />
-                  <SelectionBar />
                 </div>
                 <PreviewPanel />
               </div>
@@ -125,6 +121,7 @@ function ExplorerShell() {
         </main>
       </div>
       <OperationsPanel />
+      <QuickLook />
       <ContextMenuLayer />
       <Dialogs />
       <BatchRenameDialog />

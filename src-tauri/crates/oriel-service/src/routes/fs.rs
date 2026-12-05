@@ -272,6 +272,7 @@ pub async fn search(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
 
 enum SearchMessage {
     Matches(Vec<Entry>),
+    PathMatches(Vec<Entry>),
     Progress(usize),
     Done {
         path: String,
@@ -280,6 +281,9 @@ enum SearchMessage {
         total: usize,
         truncated: bool,
         timed_out: bool,
+        scan_capped: bool,
+        limit_reached: bool,
+        path_overflow: bool,
     },
 }
 
@@ -306,7 +310,7 @@ pub async fn search_stream(
 
     let options = search::SearchOptions {
         show_hidden: flag(query.show_hidden.as_ref()),
-        limit: query.limit.unwrap_or(search::SEARCH_RESULT_LIMIT as u32) as usize,
+        limit: query.limit.unwrap_or(search::STREAM_RESULT_LIMIT as u32) as usize,
         // Whole-drive searches stream; the client shows live progress and can
         // cancel, so a longer budget beats returning an incomplete list after
         // ten seconds. Typing another character aborts the previous run.
@@ -333,6 +337,9 @@ pub async fn search_stream(
         let mut scanned = 0usize;
         let mut truncated = false;
         let mut timed_out = false;
+        let mut scan_capped = false;
+        let mut limit_reached = false;
+        let mut path_overflow = false;
 
         for root in roots {
             if cancel_for_worker.load(Ordering::Relaxed) {
@@ -341,6 +348,7 @@ pub async fn search_stream(
             }
             if total >= options.limit {
                 truncated = true;
+                limit_reached = true;
                 break;
             }
             let mut remaining = options.clone();
@@ -355,6 +363,9 @@ pub async fn search_stream(
                 |event| {
                     let message = match event {
                         search::SearchEvent::Matches(entries) => SearchMessage::Matches(entries),
+                        search::SearchEvent::PathMatches(entries) => {
+                            SearchMessage::PathMatches(entries)
+                        }
                         search::SearchEvent::Progress(count) => SearchMessage::Progress(count),
                     };
                     let _ = sender.blocking_send(message);
@@ -364,6 +375,9 @@ pub async fn search_stream(
             scanned += summary.scanned;
             truncated |= summary.truncated;
             timed_out |= summary.timed_out;
+            scan_capped |= summary.scan_capped;
+            limit_reached |= summary.limit_reached;
+            path_overflow |= summary.path_overflow;
         }
 
         let _ = sender.blocking_send(SearchMessage::Done {
@@ -373,6 +387,9 @@ pub async fn search_stream(
             total,
             truncated,
             timed_out,
+            scan_capped,
+            limit_reached,
+            path_overflow,
         });
     });
 
@@ -384,6 +401,9 @@ pub async fn search_stream(
                     SearchMessage::Matches(entries) => Event::default()
                         .event("matches")
                         .data(json!({ "entries": entries }).to_string()),
+                    SearchMessage::PathMatches(entries) => Event::default()
+                        .event("path-matches")
+                        .data(json!({ "entries": entries }).to_string()),
                     SearchMessage::Progress(scanned) => Event::default()
                         .event("progress")
                         .data(json!({ "scanned": scanned }).to_string()),
@@ -394,6 +414,9 @@ pub async fn search_stream(
                         total,
                         truncated,
                         timed_out,
+                        scan_capped,
+                        limit_reached,
+                        path_overflow,
                     } => Event::default().event("done").data(
                         json!({
                             "path": path,
@@ -402,6 +425,9 @@ pub async fn search_stream(
                             "total": total,
                             "truncated": truncated,
                             "timedOut": timed_out,
+                            "scanCapped": scan_capped,
+                            "limitReached": limit_reached,
+                            "pathOverflow": path_overflow,
                         })
                         .to_string(),
                     ),

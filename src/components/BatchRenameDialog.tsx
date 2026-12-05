@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Modal } from "@heroui/react";
+import { Modal } from "@heroui/react";
 import { AlertTriangle, Check, ChevronDown, Pencil } from "lucide-react";
 import { useExplorer } from "../store/explorer";
 import {
@@ -24,6 +24,14 @@ const NUMBER_CLASS =
   FIELD_CLASS +
   " appearance-none tabular-nums [&::-webkit-inner-spin-button]:appearance-none " +
   "[&::-webkit-outer-spin-button]:appearance-none";
+
+/** Footer buttons in the app's macOS shape, not HeroUI's touch-sized defaults. */
+const BUTTON =
+  "inline-flex h-7 shrink-0 items-center justify-center rounded-[6px] px-3 text-[12.5px] font-normal " +
+  "outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-mac-blue/50 " +
+  "disabled:pointer-events-none disabled:opacity-40";
+const PRIMARY = `${BUTTON} bg-mac-blue text-white hover:bg-mac-blue/90`;
+const SECONDARY = `${BUTTON} bg-mac-surface text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]`;
 
 /** A group of settings: quiet label above, one bordered box with hairline rows. */
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
@@ -146,7 +154,9 @@ function Popup<T extends string>({
   label: string;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [at, setAt] = useState<{ x: number; y: number; host: HTMLElement } | null>(
+    null,
+  );
   const current = options.find((option) => option.id === value);
 
   const items: MenuItem[] = options.map((option) => ({
@@ -167,9 +177,13 @@ function Popup<T extends string>({
         aria-label={label}
         aria-haspopup="listbox"
         onClick={() => {
-          const rect = trigger.current?.getBoundingClientRect();
+          const node = trigger.current;
+          const rect = node?.getBoundingClientRect();
           if (!rect) return;
-          setAt({ x: rect.left, y: rect.bottom + 4 });
+          const host =
+            (node?.closest('[role="dialog"]') as HTMLElement | null) ??
+            document.body;
+          setAt({ x: rect.left, y: rect.bottom + 4, host });
         }}
         className={`${FIELD_CLASS} flex items-center justify-between gap-1 text-left`}
       >
@@ -184,6 +198,60 @@ function Popup<T extends string>({
           onClose={() => setAt(null)}
           minWidth={168}
           zIndex={100100}
+          container={at.host}
+        />
+      )}
+    </>
+  );
+}
+
+/** Small trigger that opens the app's menu; used for the regex helpers. */
+function MenuButton({
+  title,
+  text,
+  items,
+  minWidth = 220,
+}: {
+  title: string;
+  text: string;
+  items: MenuItem[];
+  minWidth?: number;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number; host: HTMLElement } | null>(
+    null,
+  );
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        title={title}
+        aria-label={title}
+        aria-haspopup="menu"
+        onClick={() => {
+          const node = trigger.current;
+          const rect = node?.getBoundingClientRect();
+          if (!rect) return;
+          const host =
+            (node?.closest('[role="dialog"]') as HTMLElement | null) ??
+            document.body;
+          setAt({ x: rect.left, y: rect.bottom + 4, host });
+        }}
+        className="h-7 shrink-0 rounded-[6px] px-1.5 text-[11px] text-mac-muted transition-colors hover:bg-black/[0.06] hover:text-mac-text dark:hover:bg-white/10"
+      >
+        {text}
+      </button>
+      {at && (
+        <PopupMenu
+          x={at.x}
+          y={at.y}
+          items={items}
+          onClose={() => setAt(null)}
+          minWidth={minWidth}
+          zIndex={100100}
+          container={at.host}
         />
       )}
     </>
@@ -215,6 +283,8 @@ export function BatchRenameDialog() {
 
   const [options, setOptions] = useState<BatchRenameOptions>(DEFAULT_BATCH_RENAME);
   const [busy, setBusy] = useState(false);
+  const findRef = useRef<HTMLInputElement>(null);
+  const replaceRef = useRef<HTMLInputElement>(null);
 
   const open = dialog?.kind === "batch-rename";
   const paths = open ? dialog.paths : [];
@@ -243,6 +313,45 @@ export function BatchRenameDialog() {
   const patch = (next: Partial<BatchRenameOptions>) =>
     setOptions((current) => ({ ...current, ...next }));
 
+  /** Inserts a snippet at the caret so the menu does not replace typed text. */
+  const insertSnippet = (field: "find" | "replace", snippet: string) => {
+    const input = field === "find" ? findRef.current : replaceRef.current;
+    const current = field === "find" ? options.find : options.replace;
+    const start = input?.selectionStart ?? current.length;
+    const end = input?.selectionEnd ?? start;
+    patch(
+      field === "find"
+        ? { find: current.slice(0, start) + snippet + current.slice(end) }
+        : { replace: current.slice(0, start) + snippet + current.slice(end) },
+    );
+    const caret = start + snippet.length;
+    requestAnimationFrame(() => {
+      const target = field === "find" ? findRef.current : replaceRef.current;
+      target?.focus();
+      target?.setSelectionRange(caret, caret);
+    });
+  };
+
+  // Common shapes, so a regex does not have to be recalled from memory.
+  const patternItems: MenuItem[] = [
+    { id: "re-digits", label: "\\d+", shortcut: "连续数字", onSelect: () => insertSnippet("find", "\\d+") },
+    { id: "re-year", label: "\\d{4}", shortcut: "四位数字", onSelect: () => insertSnippet("find", "\\d{4}") },
+    { id: "re-letters", label: "[A-Za-z]+", shortcut: "连续字母", onSelect: () => insertSnippet("find", "[A-Za-z]+") },
+    { id: "re-space", label: "\\s+", shortcut: "空白", onSelect: () => insertSnippet("find", "\\s+") },
+    { id: "re-sep", separator: true },
+    { id: "re-until-underscore", label: "_(.*)", shortcut: "下划线之后", onSelect: () => insertSnippet("find", "_(.*)") },
+    { id: "re-parens", label: "\\((.*?)\\)", shortcut: "括号内内容", onSelect: () => insertSnippet("find", "\\((.*?)\\)") },
+    { id: "re-start", label: "^", shortcut: "名称开头", onSelect: () => insertSnippet("find", "^") },
+    { id: "re-end", label: "$", shortcut: "名称结尾", onSelect: () => insertSnippet("find", "$") },
+  ];
+
+  const replaceItems: MenuItem[] = [
+    { id: "re-group1", label: "$1", shortcut: "第 1 个捕获组", onSelect: () => insertSnippet("replace", "$1") },
+    { id: "re-group2", label: "$2", shortcut: "第 2 个捕获组", onSelect: () => insertSnippet("replace", "$2") },
+    { id: "re-match", label: "$&", shortcut: "整个匹配", onSelect: () => insertSnippet("replace", "$&") },
+    { id: "re-dollar", label: "$$", shortcut: "一个美元符号", onSelect: () => insertSnippet("replace", "$$") },
+  ];
+
   const canApply = plan.changed > 0 && plan.conflicts === 0 && !busy;
 
   const apply = async () => {
@@ -261,7 +370,7 @@ export function BatchRenameDialog() {
       }}
     >
       <Modal.Container placement="center" size="lg">
-        <Modal.Dialog className="flex! h-[min(640px,calc(100vh-140px))] max-w-[900px] flex-col overflow-hidden">
+        <Modal.Dialog className="flex! h-[min(680px,calc(100vh-120px))] max-w-[900px] flex-col overflow-hidden">
           <Modal.Header>
             <Modal.Heading className="flex items-center gap-2">
               <span className="grid size-6 place-items-center rounded-[7px] bg-mac-blue/15 text-mac-blue">
@@ -279,21 +388,47 @@ export function BatchRenameDialog() {
               <Group label="查找与替换">
                 <Row label="查找">
                   <input
+                    ref={findRef}
                     aria-label="查找"
-                    placeholder="要替换的文字"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      options.useRegex ? "例如 (\\d+) 或 ^IMG_" : "要替换的文字"
+                    }
                     className={FIELD_CLASS}
                     value={options.find}
                     onChange={(event) => patch({ find: event.target.value })}
                   />
+                  {options.useRegex && (
+                    <MenuButton
+                      title="常用正则与语法"
+                      text="常用"
+                      items={patternItems}
+                      minWidth={188}
+                    />
+                  )}
                 </Row>
                 <Row label="替换">
                   <input
+                    ref={replaceRef}
                     aria-label="替换为"
-                    placeholder="留空即删除"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={
+                      options.useRegex ? "可用 $1 引用分组，留空即删除" : "留空即删除"
+                    }
                     className={FIELD_CLASS}
                     value={options.replace}
                     onChange={(event) => patch({ replace: event.target.value })}
                   />
+                  {options.useRegex && (
+                    <MenuButton
+                      title="插入捕获组"
+                      text="插入"
+                      items={replaceItems}
+                      minWidth={168}
+                    />
+                  )}
                 </Row>
                 <Row label="选项">
                   <div className="flex items-center gap-4 pl-0.5">
@@ -309,7 +444,30 @@ export function BatchRenameDialog() {
                     />
                   </div>
                 </Row>
+                {options.find && (
+                  <Row label="匹配">
+                    <span
+                      className={
+                        plan.patternError || plan.matched === 0
+                          ? "text-[11.5px] text-red-600 dark:text-red-400"
+                          : "text-[11.5px] text-mac-text"
+                      }
+                    >
+                      {plan.patternError
+                        ? "表达式无法解析"
+                        : plan.matched === 0
+                          ? "没有名称匹配该内容"
+                          : `${plan.matched} 项名称匹配`}
+                    </span>
+                  </Row>
+                )}
               </Group>
+              {options.useRegex && (
+                <p className="-mt-2 px-2.5 text-[10.5px] leading-4 text-mac-muted">
+                  用 <span className="font-mono">( )</span> 捕获分组，替换里用{" "}
+                  <span className="font-mono">$1</span> 引用。
+                </p>
+              )}
 
               <Group label="编号">
                 <Row label="位置">
@@ -454,17 +612,29 @@ export function BatchRenameDialog() {
             </div>
           </Modal.Body>
 
-          <Modal.Footer>
-            <Button variant="ghost" onPress={closeDialog}>
-              取消
-            </Button>
-            <span className="flex-1" />
+          <Modal.Footer className="flex shrink-0 items-center gap-2 border-t border-mac-line px-3 py-2.5">
             <span className="text-[11px] tabular-nums text-mac-muted">
-              {plan.changed} 项将重命名
+              {plan.changed > 0
+                ? `${plan.changed} 项将被重命名`
+                : "尚无改动"}
             </span>
-            <Button isPending={busy} isDisabled={!canApply} onPress={() => void apply()}>
-              应用
-            </Button>
+            <span className="flex-1" />
+            <button
+              type="button"
+              className={SECONDARY}
+              disabled={busy}
+              onClick={closeDialog}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={!canApply}
+              onClick={() => void apply()}
+            >
+              {busy ? "正在应用…" : "应用"}
+            </button>
           </Modal.Footer>
         </Modal.Dialog>
       </Modal.Container>

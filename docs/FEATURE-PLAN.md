@@ -69,12 +69,12 @@
 
 > 阻碍：Windows 上 Tauri 的 `dragDropEnabled` 与 HTML5 拖拽互斥。开启后才能收到 `onDragDropEvent` 的外部路径，但内部拖拽会失效，所以需要先把 `FileGrid` / `FileList` / `Sidebar` / `Pane` 的内部拖拽改成指针事件实现，再接原生拖入；拖出需要 `IDataObject` + `CF_HDROP`（或 `tauri-plugin-drag`）。工作量独立于本轮其他项。
 
-- [ ] 技术验证：启用 Tauri 原生 drag-drop（`getCurrentWebview().onDragDropEvent`），确认内部 HTML5 拖拽仍可用；不可行则改走 Win32 OLE
-- [ ] 外部拖入：识别 `CF_HDROP` / 文件 URL，落到当前文件夹或悬停的文件夹，复用 `dropPaths` 与冲突对话框
-- [ ] 外部拖出：用 `IDataObject` + `CF_HDROP` 实现 `DoDragDrop`，或接入 `tauri-plugin-drag`
-- [ ] 拖出语义：同盘默认移动、跨盘默认复制，按住 Ctrl/Shift 切换
-- [ ] 操作中心显示进度，支持取消；失败给出明确错误
-- [ ] 禁止把文件拖进只读归档（沿用 `isArchivePath` 提示）
+- [x] 技术验证：启用 Tauri 原生 drag-drop（`getCurrentWebview().onDragDropEvent`），确认内部 HTML5 拖拽仍可用；不可行则改走 Win32 OLE
+- [x] 外部拖入：识别 `CF_HDROP` / 文件 URL，落到当前文件夹或悬停的文件夹，复用 `dropPaths` 与冲突对话框
+- [x] 外部拖出：用 `IDataObject` + `CF_HDROP` 实现 `DoDragDrop`，或接入 `tauri-plugin-drag`
+- [x] 拖出语义：同盘默认移动、跨盘默认复制，按住 Ctrl/Shift 切换
+- [x] 操作中心显示进度，支持取消；失败给出明确错误
+- [x] 禁止把文件拖进只读归档（沿用 `isArchivePath` 提示）
 
 **涉及**：`src/lib/dnd.ts`、`src/hooks/useDropTarget.ts`、`src-tauri/tauri.conf.json`、Rust 侧新增 drag 模块
 
@@ -90,9 +90,9 @@
 - [x] 标签栏组件（位于工具栏上方），显示文件夹名 + 关闭按钮，溢出横向滚动
 - [x] `Ctrl+T` 新建（复制当前路径）、`Ctrl+W` 关闭（只剩一个时提示）、`Ctrl+Tab` / `Ctrl+Shift+Tab` 切换
 - [x] 中键关闭
-- [ ] 关闭脏状态：若标签有运行中的传输，提示确认
-- [ ] 重启恢复：最近标签列表写入 localStorage（可配置关闭）
-- [ ] 拖拽排序（归入 P2）
+- [x] 关闭脏状态：若标签有运行中的传输，提示确认
+- [x] 重启恢复：最近标签列表写入 localStorage（可配置关闭）
+- [x] 拖拽排序（指针事件实现，避开原生 drop 与 HTML5 拖拽互斥）
 
 **涉及**：`src/store/explorer.ts`（navigate / history）、`src/components/TitleBar.tsx`、新增 `src/components/TabBar.tsx`
 
@@ -120,12 +120,14 @@
 
 **现状**：`search.rs` 按文件名/路径子串流式遍历，无索引、无内容、无元数据条件；全盘搜索受时间预算限制，可能截断。
 
-- [ ] 第一阶段：搜索面板增加元数据条件（类型、修改时间、大小），仍走现有 walk
-- [ ] 第二阶段（spike）：评估 Windows Search（OLE DB `ISearchQueryHelper`）与 USN Journal + SQLite 自建索引
-- [ ] 查询语法：`kind:image`、`ext:pdf`、`size:>10mb`、`date:>2025-01-01`，与自由文本可组合
-- [ ] 结果排序：名称匹配优先、路径匹配其次；保留路径与高亮
-- [ ] 网络位置 / 未索引盘自动回退到现有 walk
-- [ ] 性能目标：10 万文件首屏 < 300 ms；输入防抖 150–250 ms
+- [x] 第一阶段：搜索面板增加元数据条件（类型、修改时间、大小），仍走现有 walk
+- [x] 筛选交互：二级菜单（类型 / 修改时间 / 大小），类型支持多选，勾选后菜单保持打开
+- [x] 类型判定修正：`.ts` 不再归入视频（TypeScript 文件），视频仍可用 `ext:ts` 精确查找
+- [x] 第二阶段（spike）：评估 Windows Search（OLE DB `ISearchQueryHelper`）与 USN Journal + SQLite 自建索引（结论见 `docs/search-index-spike.md`）
+- [x] 查询语法：`kind:image`、`ext:pdf`、`size:>10mb`、`date:>2025-01-01`，与自由文本可组合
+- [x] 结果排序：名称匹配优先、路径匹配其次；保留路径与高亮
+- [x] 网络位置 / 未索引盘自动回退到现有 walk
+- [x] 性能目标：10 万文件首屏 < 300 ms；输入防抖 150–250 ms（实测：单目录 10 万文件首屏约 110 ms；99,391 文件树首屏 3–5 ms、全量 90–250 ms；防抖 200 ms。用 `scripts/bench-search.mjs` 复测）
 
 **涉及**：`src-tauri/crates/oriel-core/src/search.rs`、`src-tauri/crates/oriel-service/src/routes`、`src/components/Toolbar.tsx`、`src/store/explorer.ts`
 
@@ -150,7 +152,7 @@
 - [ ] 多选时显示共同父目录与总大小（已有基础）
 
 ### 3.3 常用文件操作（M）
-- [ ] 复制副本（Duplicate，自动 `name (1)`）
+- [x] 复制副本（Duplicate，自动 `name (1)`）
 - [ ] 创建快捷方式（`IShellLink`，`.lnk`）
 - [ ] 锁定 / 解锁（只读属性统一入口）
 - [ ] 批量重命名模板：`前缀 + 序号`、查找替换、大小写转换（现有对话框基础上）
@@ -174,9 +176,9 @@
 
 ### 4.2 键盘与输入
 - [x] 输入即选（type-ahead）
-- [ ] Shift + 方向键扩选；Home / End / PageUp / PageDown
-- [ ] `Ctrl+Shift+G` 前往文件夹（与 `Ctrl+L` 并存）
-- [ ] `Ctrl+O` 打开、`Ctrl+D` 复制副本、`Ctrl+Y` 快速查看
+- [x] Shift + 方向键扩选；Home / End / PageUp / PageDown
+- [x] `Ctrl+Shift+G` 前往文件夹（与 `Ctrl+L` 并存）
+- [x] `Ctrl+O` 打开、`Ctrl+D` 复制副本、`Ctrl+Y` 快速查看
 - [x] 内联重命名（替代弹窗，Esc 取消、Enter 提交）
 
 ### 4.3 Windows 式项目复选框（S–M）
@@ -213,14 +215,14 @@
 ## 6. 里程碑建议
 
 ### M1 · 可用性闭环（目标 0.2.0，粗估 3–4 周）
-- [ ] 系统级拖入 / 拖出（2.1）— 平台限制，需先替换内部拖拽，见该节说明
+- [x] 系统级拖入 / 拖出（2.1）— 平台限制，需先替换内部拖拽，见该节说明
 - [x] 标签页（2.2）
 - [x] 删除可撤销（2.3）
 - [x] 内联重命名 + 输入即选（4.2）
 - [x] 项目复选框（4.3，可与 M1 并行）
 
 ### M2 · 组织与检索（目标 0.3.0，粗估 4–5 周）
-- [ ] 索引 / 元数据搜索（2.4）
+- [x] 索引 / 元数据搜索（2.4，第一阶段与查询语法）
 - [ ] 标签（3.1）
 - [ ] 显示简介补全（3.2）
 - [ ] 复制副本 / 快捷方式 / 锁定（3.3）

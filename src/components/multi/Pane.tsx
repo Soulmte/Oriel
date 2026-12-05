@@ -41,6 +41,7 @@ import {
   parentPath,
   samePath,
   sortEntries,
+  splitPath,
   startsWithPath,
 } from "../../lib/format";
 import { dragKind, getDraggedPaths, setDragPayload } from "../../lib/dnd";
@@ -49,6 +50,7 @@ import { isTauri } from "../../lib/window";
 import { useDropTarget } from "../../hooks/useDropTarget";
 import { useDoubleClickOpen } from "../../hooks/useDoubleClickOpen";
 import { SHELL_ICON_EXTENSIONS, useExplorer } from "../../store/explorer";
+import { powershellShell, readPowershellVersion } from "../../lib/terminal";
 import { paneBridge } from "../../lib/paneBridge";
 import { PopupMenu } from "../PopupMenu";
 import type { MenuItem } from "../PopupMenu";
@@ -277,6 +279,9 @@ export function Pane({
   const showHidden = useExplorer((state) => state.showHidden);
   const showExtensions = useExplorer((state) => state.appearance.showExtensions);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
+  const drives = useExplorer((state) => state.drives);
+  const openTerminal = useExplorer((state) => state.openTerminal);
+  const reveal = useExplorer((state) => state.reveal);
 
   const storeSnapshot = useExplorer.getState();
   if (!paneMemory[index]) {
@@ -304,6 +309,9 @@ export function Pane({
   const [sortDir, setSortDir] = useState<SortDirection>(memory.sortDir);
   const [shellIcons, setShellIcons] = useState<Record<string, string>>({});
   const [address, setAddress] = useState(initialPath);
+  const [addressEditing, setAddressEditing] = useState(false);
+  const [goMenu, setGoMenu] = useState<{ x: number; y: number } | null>(null);
+  const [narrow, setNarrow] = useState(false);
   const [renaming, setRenaming] = useState<{ entry: EntryDto; value: string } | null>(
     null,
   );
@@ -320,11 +328,36 @@ export function Pane({
   const nativeDrop = useExplorer((state) => state.nativeDropPath === listing.path);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const addressRef = useRef<HTMLInputElement>(null);
   const pathRef = useRef(initialPath);
   const historyIndexRef = useRef(-1);
   const seqRef = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
+
+  useEffect(() => {
+    if (!addressEditing) return;
+    const node = addressRef.current;
+    if (!node) return;
+    node.focus();
+    node.select();
+  }, [addressEditing]);
+
+  // Pane headers run out of room in three- and four-pane layouts; the bar drops
+  // its least important buttons instead of wrapping onto a second line.
+  useEffect(() => {
+    const node = rootRef.current;
+    if (!node) return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      setNarrow((prev) => {
+        const next = width > 0 && width < 430;
+        return prev === next ? prev : next;
+      });
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   const loadIcons = useCallback(async (entries: EntryDto[], token: number) => {
     const wanted = entries
@@ -425,6 +458,11 @@ export function Pane({
       void navigate(pathRef.current, "none", historyIndexRef.current);
     }
   }, [navigate]);
+
+  const beginAddressEdit = () => {
+    setAddress(listing.path);
+    setAddressEditing(true);
+  };
 
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -773,6 +811,43 @@ export function Pane({
     items.push({ id: "sep-2", separator: true });
     items.push({ id: "refresh", label: "刷新", shortcut: "F5", onSelect: refresh });
     items.push({
+      id: "reveal",
+      label: "在资源管理器中打开",
+      onSelect: () => void reveal(listing.path),
+    });
+    items.push({
+      id: "terminal",
+      label: "在此处打开终端",
+      children: [
+        {
+          id: "terminal-powershell",
+          label: `PowerShell ${readPowershellVersion()}`,
+          onSelect: () => void openTerminal(powershellShell(), listing.path),
+        },
+        {
+          id: "terminal-cmd",
+          label: "命令提示符",
+          onSelect: () => void openTerminal("cmd", listing.path),
+        },
+        {
+          id: "terminal-cmd-admin",
+          label: "命令提示符（管理员）",
+          onSelect: () => void openTerminal("cmd-admin", listing.path),
+        },
+      ],
+    });
+    items.push({
+      id: "copy-path",
+      label: "复制当前路径",
+      onSelect: () => {
+        void navigator.clipboard
+          .writeText(listing.path)
+          .then(() => notify("已复制路径"))
+          .catch(() => notify("复制失败"));
+      },
+    });
+    items.push({ id: "sep-3", separator: true });
+    items.push({
       id: "full-view",
       label: "在完整视图中打开",
       onSelect: () => onExit(listing.path),
@@ -780,6 +855,46 @@ export function Pane({
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menu]);
+
+  const goMenuItems = useMemo<MenuItem[]>(() => {
+    if (!goMenu) return [];
+    const segments = splitPath(listing.path, platform);
+    const items: MenuItem[] = segments.map((segment, index) => ({
+      id: `go-${index}`,
+      label: segment.label,
+      checked: index === segments.length - 1,
+      onSelect: () => {
+        setGoMenu(null);
+        if (index < segments.length - 1) void navigate(segment.path, "push");
+      },
+    }));
+    if (segments.length === 0) {
+      items.push({
+        id: "go-empty",
+        label: "未打开文件夹",
+        disabled: true,
+        onSelect: () => undefined,
+      });
+    }
+    items.push({ id: "go-sep", separator: true });
+    items.push({
+      id: "go-edit",
+      label: "编辑路径…",
+      onSelect: () => {
+        setGoMenu(null);
+        beginAddressEdit();
+      },
+    });
+    return items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [goMenu, listing.path, platform, navigate]);
+
+  const currentDrive = useMemo(() => {
+    if (!listing.path) return undefined;
+    return drives
+      .filter((drive) => startsWithPath(listing.path, drive.path, platform))
+      .sort((a, b) => b.path.length - a.path.length)[0];
+  }, [drives, listing.path, platform]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (renaming) {
@@ -975,7 +1090,7 @@ export function Pane({
       {...drop.dropProps}
       className={clsx(
         "relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-mac-surface outline-none",
-        active && "ring-2 ring-inset ring-mac-blue/55",
+        active && "ring-1 ring-inset ring-mac-blue/45",
       )}
     >
       <div className="flex flex-wrap items-center gap-1 border-b border-mac-line bg-mac-chrome/70 px-1.5 py-1">
@@ -1013,29 +1128,59 @@ export function Pane({
           <SFChevronUp size={13} />
         </PaneButton>
 
-        <div className="flex h-5 min-w-[90px] flex-1 items-center gap-1 rounded-[4px] bg-mac-surface px-1.5 shadow-[0_0_0_1px_var(--color-mac-line)] focus-within:ring-2 focus-within:ring-mac-blue/35">
-          <SFFolderFill size={11} className="shrink-0 text-[var(--folder-tint)]" />
-          <input
-            value={address}
-            onChange={(event) => setAddress(event.target.value)}
-            onFocus={(event) => event.currentTarget.select()}
-            onBlur={() => setAddress(listing.path)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                const target = address.trim();
-                if (target) void navigate(target, "push");
-              } else if (event.key === "Escape") {
-                event.preventDefault();
+        {addressEditing ? (
+          <div className="flex h-5 min-w-[90px] flex-1 items-center gap-1 rounded-[4px] bg-mac-surface px-1.5 shadow-[0_0_0_1px_var(--color-mac-line)] focus-within:ring-2 focus-within:ring-mac-blue/35">
+            <SFFolderFill size={11} className="shrink-0 text-[var(--folder-tint)]" />
+            <input
+              ref={addressRef}
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={() => {
                 setAddress(listing.path);
-                event.currentTarget.blur();
-              }
+                setAddressEditing(false);
+              }}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  const target = address.trim();
+                  setAddressEditing(false);
+                  if (target) void navigate(target, "push");
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setAddress(listing.path);
+                  setAddressEditing(false);
+                  event.currentTarget.blur();
+                }
+              }}
+              aria-label="窗格路径"
+              spellCheck={false}
+              className="w-full min-w-0 bg-transparent text-[11px] text-mac-text outline-none"
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            title={listing.path}
+            aria-label={`前往：${listing.path}`}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setGoMenu({ x: Math.round(rect.left), y: Math.round(rect.bottom + 4) });
             }}
-            aria-label="窗格路径"
-            spellCheck={false}
-            className="w-full min-w-0 bg-transparent text-[11px] text-mac-text outline-none"
-          />
-        </div>
+            onDoubleClick={beginAddressEdit}
+            className="group flex h-5 min-w-[90px] flex-1 items-center gap-1 rounded-[4px] bg-mac-surface px-1.5 text-left shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.05]"
+          >
+            <SFFolderFill size={11} className="shrink-0 text-[var(--folder-tint)]" />
+            <span className="min-w-0 flex-1 truncate text-[11px] text-mac-text">
+              {listing.path || "未打开文件夹"}
+            </span>
+            <SFChevronDown
+              size={8}
+              className="shrink-0 text-mac-muted opacity-0 transition-opacity group-hover:opacity-70"
+            />
+          </button>
+        )}
 
         <PaneButton
           label={view === "grid" ? "切换为列表" : "切换为网格"}
@@ -1060,18 +1205,22 @@ export function Pane({
           {SORT_LABEL[sortKey]}
           <SFChevronDown size={8} className="opacity-60" />
         </button>
-        <PaneButton
-          label={sortDir === "asc" ? "改为降序" : "改为升序"}
-          onClick={toggleDirection}
-        >
-          {sortDir === "asc" ? <SFArrowUp size={12} /> : <SFArrowDown size={12} />}
-        </PaneButton>
+        {!narrow && (
+          <PaneButton
+            label={sortDir === "asc" ? "改为降序" : "改为升序"}
+            onClick={toggleDirection}
+          >
+            {sortDir === "asc" ? <SFArrowUp size={12} /> : <SFArrowDown size={12} />}
+          </PaneButton>
+        )}
         <PaneButton label="刷新" onClick={refresh}>
           <SFArrowClockwise size={12} />
         </PaneButton>
-        <PaneButton label="在完整视图中打开" onClick={() => onExit(listing.path)}>
-          <SFArrowUpRightSquare size={12} />
-        </PaneButton>
+        {!narrow && (
+          <PaneButton label="在完整视图中打开" onClick={() => onExit(listing.path)}>
+            <SFArrowUpRightSquare size={12} />
+          </PaneButton>
+        )}
       </div>
 
       <div
@@ -1120,8 +1269,10 @@ export function Pane({
           <span className="tabular-nums">· 已选 {listing.selected.length}</span>
         )}
         {(drop.active || nativeDrop) && <span className="text-mac-blue">松开以放入</span>}
-        <span className="ml-auto min-w-0 truncate" title={listing.path}>
-          {basename(listing.path) || listing.path || "未打开文件夹"}
+        <span className="ml-auto shrink-0 tabular-nums">
+          {currentDrive && currentDrive.total > 0
+            ? `可用 ${formatBytes(currentDrive.free)}`
+            : basename(listing.path) || listing.path}
         </span>
       </div>
 
@@ -1235,6 +1386,17 @@ export function Pane({
           minWidth={132}
           zIndex={85}
           onClose={() => setSortMenu(null)}
+        />
+      )}
+
+      {goMenu && (
+        <PopupMenu
+          x={goMenu.x}
+          y={goMenu.y}
+          items={goMenuItems}
+          minWidth={180}
+          zIndex={85}
+          onClose={() => setGoMenu(null)}
         />
       )}
     </div>

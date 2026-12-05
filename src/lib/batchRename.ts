@@ -53,6 +53,8 @@ export interface BatchRenamePlan {
   rows: BatchRenameRow[];
   changed: number;
   conflicts: number;
+  /** Entries whose name contains at least one search match. */
+  matched: number;
   /** First invalid regular expression, if the pattern does not compile. */
   patternError: string | null;
 }
@@ -112,19 +114,25 @@ export function planBatchRename(
     }
   }
 
-  const rows: BatchRenameRow[] = entries.map((entry, index) => {
+  const rows: BatchRenameRow[] = [];
+  let matched = 0;
+  for (const [index, entry] of entries.entries()) {
     const { stem, extension } = splitExtension(entry.name);
     let target = options.includeExtension ? entry.name : stem;
     const tail = options.includeExtension ? "" : extension;
 
     if (patternError) {
-      return { entry, name: entry.name, next: entry.name, problem: "正则表达式无法解析", changed: false };
+      rows.push({ entry, name: entry.name, next: entry.name, problem: "正则表达式无法解析", changed: false });
+      continue;
     }
 
+    let hit = false;
     if (options.find) {
       if (pattern) {
         pattern.lastIndex = 0;
-        target = target.replace(pattern, options.replace);
+        hit = pattern.test(target);
+        pattern.lastIndex = 0;
+        if (hit) target = target.replace(pattern, options.replace);
       } else {
         const find = options.caseSensitive ? options.find : options.find.toLowerCase();
         const haystack = options.caseSensitive ? target : target.toLowerCase();
@@ -133,12 +141,14 @@ export function planBatchRename(
         for (;;) {
           const at = haystack.indexOf(find, cursor);
           if (at === -1) break;
+          hit = true;
           out += target.slice(cursor, at) + options.replace;
           cursor = at + find.length;
         }
         target = out + target.slice(cursor);
       }
     }
+    if (hit) matched += 1;
 
     target = applyCase(target, options.casing);
 
@@ -157,14 +167,14 @@ export function planBatchRename(
 
     const next = (target + tail).trim();
     const problem = validate(next);
-    return {
+    rows.push({
       entry,
       name: entry.name,
       next,
       problem,
       changed: next !== entry.name,
-    };
-  });
+    });
+  }
 
   // Two rows that land on the same name (or on a file that is not part of the
   // batch) would make the server refuse the whole run: say so up front.
@@ -193,7 +203,7 @@ export function planBatchRename(
 
   const changed = rows.filter((row) => row.changed).length;
   const conflicts = rows.filter((row) => row.problem !== null).length;
-  return { rows, changed, conflicts, patternError };
+  return { rows, changed, conflicts, matched, patternError };
 }
 
 /** Windows' own naming rules; the server repeats these, this is for the preview. */

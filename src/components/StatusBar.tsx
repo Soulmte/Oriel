@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { clsx } from "clsx";
 import { SFXmark } from "sf-symbols-lib/dualtone";
 import { formatBytes, startsWithPath } from "../lib/format";
+import { SelectionActions } from "./SelectionActions";
 
 export function StatusBar() {
   const entries = useExplorer((state) => state.entries);
@@ -14,6 +15,8 @@ export function StatusBar() {
   const searchTruncated = useExplorer((state) => state.searchTruncated);
   const searchScanned = useExplorer((state) => state.searchScanned);
   const searchTimedOut = useExplorer((state) => state.searchTimedOut);
+  const searchScanCapped = useExplorer((state) => state.searchScanCapped);
+  const searchLimitReached = useExplorer((state) => state.searchLimitReached);
   const drives = useExplorer((state) => state.drives);
   const path = useExplorer((state) => state.path);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
@@ -81,80 +84,90 @@ export function StatusBar() {
   }
 
   return (
-    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-mac-line bg-mac-chrome/60 px-4 text-[11px] text-mac-muted backdrop-blur-xl">
-      <span>
-        {selected.length > 0
-          ? `${selected.length} 个项目已选择`
-          : `${count} 个项目`}
-      </span>
+    <footer className="flex h-7 shrink-0 items-center gap-3 overflow-hidden border-t border-mac-line bg-mac-chrome/60 px-4 text-[11px] text-mac-muted backdrop-blur-xl">
+      <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+        <span className="shrink-0 whitespace-nowrap">
+          {selected.length > 0
+            ? `${selected.length} 个项目已选择`
+            : `${count} 个项目`}
+        </span>
 
-      {summaryParts.length > 0 && (
-        <span className="truncate">· {summaryParts.join(" · ")}</span>
-      )}
+        {summaryParts.length > 0 && (
+          <span className="min-w-0 truncate">· {summaryParts.join(" · ")}</span>
+        )}
 
-      {Object.keys(tasks).length > 0 && (
-        <button
-          type="button"
-          onClick={toggleOperations}
-          aria-expanded={operationsOpen}
-          className={clsx(
-            "flex items-center gap-1.5 rounded-[5px] px-1.5 py-0.5 transition-colors",
-            operationsOpen
-              ? "bg-black/[0.07] text-mac-text dark:bg-white/12"
-              : "hover:bg-black/[0.05] hover:text-mac-text dark:hover:bg-white/10",
-          )}
-        >
-          <svg viewBox="0 0 16 16" className="size-3" aria-hidden="true">
-            <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-            <path d="M8 4.5V8l2.5 1.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-          </svg>
-          <span>任务 {Object.keys(tasks).length}</span>
-          {taskSpeeds[Object.keys(tasks)[0] ?? ""] > 0 && runningTask && (
-            <span className="tabular-nums">
-              {formatBytes(taskSpeeds[runningTask.id] ?? 0)}/s
-            </span>
-          )}
-        </button>
-      )}
+        <SelectionActions />
 
-      {runningTask && (
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="text-mac-text">
-            {runningTask.kind === "copy" ? "正在复制" : "正在移动"}{" "}
-            {runningTask.done}/{runningTask.total}
-          </span>
-          {(runningTask.bytesTotal ?? 0) > 0 && (
-            <span className="tabular-nums">
-              {formatBytes(runningTask.bytesDone ?? 0)} /{" "}
-              {formatBytes(runningTask.bytesTotal ?? 0)}
-            </span>
-          )}
-          {runningTask.current && (
-            <span className="max-w-[180px] truncate">{runningTask.current}</span>
-          )}
+        {Object.keys(tasks).length > 0 && (
           <button
             type="button"
-            aria-label="取消操作"
-            onClick={() => void api.cancelTask(runningTask.id)}
-            className="grid size-3.5 place-items-center rounded-full bg-black/[0.08] hover:bg-black/[0.14] dark:bg-white/15 dark:hover:bg-white/25"
+            onClick={toggleOperations}
+            aria-expanded={operationsOpen}
+            className={clsx(
+              "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[5px] px-1.5 py-0.5 transition-colors",
+              operationsOpen
+                ? "bg-black/[0.07] text-mac-text dark:bg-white/12"
+                : "hover:bg-black/[0.05] hover:text-mac-text dark:hover:bg-white/10",
+            )}
           >
-            <SFXmark size={8} />
+            <svg viewBox="0 0 16 16" className="size-3" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M8 4.5V8l2.5 1.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+            </svg>
+            <span>任务 {Object.keys(tasks).length}</span>
+            {taskSpeeds[Object.keys(tasks)[0] ?? ""] > 0 && runningTask && (
+              <span className="tabular-nums">
+                {formatBytes(taskSpeeds[runningTask.id] ?? 0)}/s
+              </span>
+            )}
           </button>
-        </span>
-      )}
+        )}
 
-      {searching && (
-        <span className="tabular-nums">
-          搜索中…{searchScanned > 0 ? ` 已扫描 ${searchScanned} 项` : ""}
-        </span>
-      )}
-      {!searching && query.trim() && searchTruncated && (
-        <span className="text-[#ff9f0a]">
-          {searchTimedOut ? "搜索超时，结果可能不完整" : "结果已截断"}
-        </span>
-      )}
+        {runningTask && (
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-mac-text">
+              {runningTask.kind === "copy" ? "正在复制" : "正在移动"}{" "}
+              {runningTask.done}/{runningTask.total}
+            </span>
+            {(runningTask.bytesTotal ?? 0) > 0 && (
+              <span className="shrink-0 tabular-nums">
+                {formatBytes(runningTask.bytesDone ?? 0)} /{" "}
+                {formatBytes(runningTask.bytesTotal ?? 0)}
+              </span>
+            )}
+            {runningTask.current && (
+              <span className="max-w-[180px] truncate">{runningTask.current}</span>
+            )}
+            <button
+              type="button"
+              aria-label="取消操作"
+              onClick={() => void api.cancelTask(runningTask.id)}
+              className="grid size-3.5 shrink-0 place-items-center rounded-full bg-black/[0.08] hover:bg-black/[0.14] dark:bg-white/15 dark:hover:bg-white/25"
+            >
+              <SFXmark size={8} />
+            </button>
+          </span>
+        )}
 
-      <span className="ml-auto flex items-center gap-2">
+        {searching && (
+          <span className="shrink-0 whitespace-nowrap tabular-nums">
+            搜索中…{searchScanned > 0 ? ` 已扫描 ${searchScanned} 项` : ""}
+          </span>
+        )}
+        {!searching && query.trim() && searchTruncated && (
+          <span className="shrink-0 whitespace-nowrap text-[#ff9f0a]">
+            {searchTimedOut
+              ? "搜索超时，结果不完整"
+              : searchScanCapped
+                ? "未覆盖全部位置，结果不完整"
+                : searchLimitReached
+                  ? "结果达到上限"
+                  : "搜索已停止"}
+          </span>
+        )}
+      </div>
+
+      <span className="flex shrink-0 items-center gap-2">
         {online === null ? (
           <>
             <span className="size-1.5 animate-pulse rounded-full bg-[#ff9f0a]" />

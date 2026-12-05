@@ -1,9 +1,9 @@
-import { Button, Dropdown, Label } from "@heroui/react";
+import { Button, Dropdown, Label, Separator } from "@heroui/react";
 import {
   SFArrowClockwise,
   SFChevronDown,
-  SFEllipsis,
   SFGearshapeFill,
+  SFRectangle,
 } from "sf-symbols-lib/dualtone";
 import { LayoutSwitcher } from "../LayoutSwitcher";
 import { paneBridge } from "../../lib/paneBridge";
@@ -38,33 +38,42 @@ export function SplitToolbar() {
   return (
     <div
       data-toolbar
-      className="flex h-[52px] shrink-0 items-center gap-2.5 border-b border-mac-line bg-mac-chrome/60 px-2.5 backdrop-blur-xl"
+      className="flex h-10 shrink-0 items-center gap-2 border-b border-mac-line bg-mac-chrome/60 px-2.5 backdrop-blur-xl"
     >
       <LayoutSwitcher layout={layout} onPick={pick} />
-      <span className="min-w-0 truncate text-[11.5px] text-mac-muted">
+      <span className="hidden min-w-0 truncate text-[11px] text-mac-muted sm:inline">
         点击窗格切换 · 拖动文件到另一窗格可复制或移动
       </span>
 
       <div className="ml-auto flex items-center gap-2">
         <Dropdown>
           <Button size="sm" variant="ghost" className={BUTTON_CLASS} aria-label="更多">
-            <SFEllipsis size={15} />
             <span className="whitespace-nowrap">更多</span>
             <SFChevronDown size={9} className="opacity-55" />
           </Button>
           <Dropdown.Popover placement="bottom end" className="min-w-[184px]">
             <Dropdown.Menu
               onAction={(key) => {
-                if (String(key) === "refresh") {
+                const action = String(key);
+                if (action === "refresh") {
                   paneBridge.active?.refresh();
                   return;
                 }
-                if (String(key) === "settings") openSettings();
+                if (action === "exit") {
+                  exitPanes(paneActivePath || path);
+                  return;
+                }
+                if (action === "settings") openSettings();
               }}
             >
               <Dropdown.Item id="refresh" textValue="刷新当前窗格">
                 <SFArrowClockwise size={14} className="shrink-0 text-muted" />
                 <Label>刷新当前窗格</Label>
+              </Dropdown.Item>
+              <Separator />
+              <Dropdown.Item id="exit" textValue="退出分区视图">
+                <SFRectangle size={14} className="shrink-0 text-muted" />
+                <Label>退出分区视图</Label>
               </Dropdown.Item>
               <Dropdown.Item id="settings" textValue="设置">
                 <SFGearshapeFill size={14} className="shrink-0 text-muted" />

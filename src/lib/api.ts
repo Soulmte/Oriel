@@ -27,6 +27,7 @@ import type {
   TransferKind,
 } from "@oriel/shared";
 import { DEFAULT_API_BASE_URL } from "@oriel/shared";
+import { SEARCH_RESULT_LIMIT } from "./searchQuery";
 
 const BASE_URL = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? DEFAULT_API_BASE_URL
@@ -232,6 +233,7 @@ export const api = {
       q: searchText,
       showHidden,
       scope,
+      limit: SEARCH_RESULT_LIMIT,
       token: API_TOKEN || undefined,
     })}`,
 
@@ -245,7 +247,8 @@ export const api = {
   newOfficeFile: (path: string, name: string, template: "docx" | "xlsx" | "pptx") =>
     post<{ path: string }>("/fs/new-office-file", { path, name, template }),
 
-  openTerminal: (path: string) => post<{ ok: true }>("/fs/terminal", { path }),
+  openTerminal: (path: string, shell: string) =>
+    post<{ ok: true }>("/fs/terminal", { path, shell }),
 
   rename: (path: string, newName: string) =>
     post<{ path: string }>("/fs/rename", { path, newName }),

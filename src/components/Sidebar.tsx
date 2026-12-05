@@ -60,7 +60,7 @@ const COLLAPSED_WIDTH = 56;
 const COLLAPSED_KEY = "oriel:pref-sidebar-collapsed";
 
 const SECTION_CLASS =
-  "px-2 pb-1 pt-5 text-[11px] font-semibold tracking-[0.01em] text-mac-muted";
+  "px-2.5 pb-1 pt-4 text-[10.5px] font-semibold text-mac-muted/85";
 
 function clampWidth(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(value)));
@@ -133,20 +133,20 @@ function SidebarItem({
       data-drop-path={dropPath}
       {...(tauri ? {} : drop.dropProps)}
       className={clsx(
-        "group flex h-[30px] w-full items-center rounded-[6px] text-left text-[13px] leading-4 transition-colors",
+        "group flex h-7 w-full items-center rounded-[6px] text-left text-[13px] leading-4 transition-colors duration-100",
         compact ? "justify-center px-0" : "gap-2.5 px-2",
         "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
         drop.active || nativeDrop
           ? "bg-mac-blue/25 ring-1 ring-inset ring-mac-blue"
           : active
-            ? "bg-black/[0.085] font-medium text-mac-text dark:bg-white/[0.13]"
-            : "text-mac-text hover:bg-black/[0.045] dark:hover:bg-white/[0.06]",
+            ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"
+            : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.06]",
       )}
     >
       <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
       {!compact && <span className="min-w-0 flex-1 truncate">{label}</span>}
       {!compact && trailing && (
-        <span className="shrink-0 text-[10.5px] tabular-nums text-mac-muted">
+        <span className="shrink-0 text-[10px] tabular-nums text-mac-muted">
           {trailing}
         </span>
       )}
@@ -210,8 +210,8 @@ export function Sidebar() {
   const usage = currentDrive?.total
     ? Math.min(100, Math.max(0, (currentDrive.used / currentDrive.total) * 100))
     : 0;
-  const meterColor: "accent" | "warning" | "danger" =
-    usage >= 90 ? "danger" : usage >= 70 ? "warning" : "accent";
+  const meterColor: "accent" | "warning" =
+    usage >= 90 ? "warning" : "accent";
 
   const toggleCollapsed = () => {
     setCollapsed((value) => {
@@ -310,7 +310,7 @@ export function Sidebar() {
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1.5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1">
         <div className="mb-0.5 flex flex-col gap-0.5">
           <SidebarItem
             active={route === "home"}
@@ -359,7 +359,7 @@ export function Sidebar() {
           )}
           {drives.map((drive) => {
             const active =
-              route === "files" && samePath(displayPath, drive.path, platform);
+              route === "files" && currentDrive?.path === drive.path;
             const icon = DRIVE_ICONS[drive.kind] ?? DRIVE_ICONS.unknown;
             const filled = drive.total > 0;
             const percent = filled
@@ -459,16 +459,20 @@ export function Sidebar() {
                 go(currentDrive.path);
               }
             }}
-            className="cursor-default rounded-[8px] bg-black/[0.04] p-2.5 outline-none transition-colors hover:bg-black/[0.07] focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:bg-white/[0.05] dark:hover:bg-white/[0.08]"
+            className="cursor-default rounded-[8px] border border-mac-line bg-mac-surface/70 p-2.5 outline-none transition-colors hover:bg-black/[0.03] focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
           >
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <span className="rounded-[3px] bg-black/[0.08] px-1 py-px font-semibold tabular-nums text-mac-text dark:bg-white/[0.12]">
-                {currentDrive.name}
+            <div className="flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-mac-text">
+                {currentDrive.label || currentDrive.name}
               </span>
-              <span className="min-w-0 flex-1 truncate text-mac-muted">
-                {currentDrive.label}
+              <span
+                className={clsx(
+                  "shrink-0 text-[10.5px] tabular-nums text-mac-muted",
+                  usage >= 90 && "text-[#ff9f0a]",
+                )}
+              >
+                {Math.round(usage)}%
               </span>
-              <span className="tabular-nums text-mac-muted">{Math.round(usage)}%</span>
             </div>
             <Meter
               aria-label="磁盘使用情况"
@@ -481,7 +485,7 @@ export function Sidebar() {
                 <Meter.Fill className="rounded-full" />
               </Meter.Track>
             </Meter>
-            <div className="mt-1 flex items-center justify-between text-[10.5px] tabular-nums text-mac-muted">
+            <div className="mt-1 flex items-center justify-between text-[10px] tabular-nums text-mac-muted">
               <span>已用 {formatBytes(currentDrive.used)}</span>
               <span>可用 {formatBytes(currentDrive.free)}</span>
             </div>
@@ -495,12 +499,12 @@ export function Sidebar() {
           title="设置"
           aria-label="设置"
           className={clsx(
-            "flex h-[30px] w-full items-center rounded-[6px] text-[13px] transition-colors",
+            "flex h-7 w-full items-center rounded-[6px] text-[13px] transition-colors duration-100",
             collapsed ? "justify-center px-0" : "gap-2.5 px-2",
             "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
             route === "settings"
-              ? "bg-black/[0.085] font-medium text-mac-text dark:bg-white/[0.13]"
-              : "text-mac-text hover:bg-black/[0.045] dark:hover:bg-white/[0.06]",
+              ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"
+              : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.06]",
           )}
         >
           <SFGearshapeFill size={16} className="shrink-0 text-[#98989f]" />

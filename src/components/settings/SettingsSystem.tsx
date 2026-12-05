@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ToggleButton, ToggleButtonGroup } from "@heroui/react";
 import { SFGearshapeFill } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../../store/explorer";
 import { isNativeShellAvailable } from "../../lib/shell";
@@ -20,7 +21,10 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
+  SEGMENT_CLASS,
+  SEGMENT_TRACK,
 } from "./shared";
+import { readPowershellVersion, writePowershellVersion } from "../../lib/terminal";
 
 const TRAY_KEY = "oriel:pref-tray";
 const CLOSE_KEY = "oriel:pref-close-to-tray";
@@ -63,6 +67,7 @@ export function SettingsSystem() {
   const [prefsReady, setPrefsReady] = useState(false);
   const [cache, setCache] = useState<{ count: number; bytes: number } | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
+  const [pwsh, setPwsh] = useState(() => readPowershellVersion());
 
   // Rust owns the real values (they must be known before the webview loads),
   // and the registry is the source of truth for autostart.
@@ -227,6 +232,40 @@ export function SettingsSystem() {
                 .catch((error) => notify(errorMessage(error)));
             }}
           />
+        </SettingsRow>
+      </SettingsSection>
+
+      <SettingsSection title="终端">
+        <SettingsRow
+          title="PowerShell 版本"
+          detail="「在此处打开终端 → PowerShell」使用的版本；选 7 需要系统已安装 PowerShell 7，未安装时会自动用 5"
+        >
+          <ToggleButtonGroup
+            aria-label="PowerShell 版本"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={[pwsh]}
+            size="sm"
+            className={SEGMENT_TRACK}
+            onSelectionChange={(keys) => {
+              const next = Array.from(keys)[0];
+              if (next !== "5" && next !== "7") return;
+              setPwsh(next);
+              writePowershellVersion(next);
+              notify(
+                next === "7"
+                  ? "PowerShell 7 已设为默认终端版本"
+                  : "已改回 Windows PowerShell 5",
+              );
+            }}
+          >
+            <ToggleButton id="5" className={SEGMENT_CLASS}>
+              PowerShell 5
+            </ToggleButton>
+            <ToggleButton id="7" className={SEGMENT_CLASS}>
+              PowerShell 7
+            </ToggleButton>
+          </ToggleButtonGroup>
         </SettingsRow>
       </SettingsSection>
 

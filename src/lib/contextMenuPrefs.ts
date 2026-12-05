@@ -49,25 +49,36 @@ export const BUILTIN_MENU_ITEMS: Array<{
   { id: "show-info", label: "显示简介", scope: "entry" },
   { id: "file-locks", label: "查看占用进程", scope: "entry" },
   { id: "properties", label: "属性…", scope: "entry" },
-  { id: "copy", label: "复制", scope: "entry" },
-  { id: "cut", label: "剪切", scope: "entry" },
   { id: "paste-into", label: "粘贴到此文件夹", scope: "folder" },
   { id: "copy-path", label: "复制路径", scope: "entry" },
-  { id: "rename", label: "重命名", scope: "entry" },
-  { id: "rename-batch", label: "批量重命名…", scope: "entry" },
   { id: "reveal", label: "在资源管理器中显示", scope: "entry" },
-  { id: "trash", label: "移到废纸篓", scope: "entry" },
   { id: "delete", label: "永久删除", scope: "entry" },
   { id: "native-menu", label: "显示更多选项…", scope: "entry" },
   // Blank-area menu (right-clicking the empty part of the canvas).
-  { id: "new-folder", label: "新建文件夹", scope: "canvas" },
-  { id: "canvas-paste", label: "粘贴", scope: "canvas" },
-  { id: "canvas-undo", label: "撤销", scope: "canvas" },
-  { id: "canvas-refresh", label: "刷新", scope: "canvas" },
-  { id: "canvas-hidden", label: "显示隐藏文件", scope: "canvas" },
-  { id: "canvas-reveal", label: "在资源管理器中打开", scope: "canvas" },
+  { id: "new", label: "新建", scope: "canvas" },
+  { id: "canvas-select-all", label: "全选", scope: "canvas" },
   { id: "canvas-compress", label: "压缩所选为 ZIP", scope: "canvas" },
   { id: "canvas-rename-batch", label: "批量重命名…", scope: "canvas" },
+  { id: "canvas-terminal", label: "在此处打开终端", scope: "canvas" },
+  { id: "canvas-copy-path", label: "复制当前路径", scope: "canvas" },
+  { id: "canvas-reveal", label: "在资源管理器中打开", scope: "canvas" },
+  { id: "canvas-info", label: "显示简介", scope: "canvas" },
+];
+
+/** The icon row at the top of the menu; configured separately. */
+export const QUICK_MENU_ITEMS: Array<{
+  id: string;
+  label: string;
+  scope: MenuScope;
+}> = [
+  { id: "quick-edit", label: "重命名", scope: "entry" },
+  { id: "quick-copy", label: "复制", scope: "entry" },
+  { id: "quick-cut", label: "剪切", scope: "entry" },
+  { id: "quick-delete", label: "删除", scope: "entry" },
+  { id: "quick-paste", label: "粘贴", scope: "canvas" },
+  { id: "quick-undo", label: "撤销", scope: "canvas" },
+  { id: "quick-refresh", label: "刷新", scope: "canvas" },
+  { id: "quick-hidden", label: "隐藏项", scope: "canvas" },
 ];
 
 export function readContextMenuPrefs(): ContextMenuPrefs {

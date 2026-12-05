@@ -300,7 +300,14 @@ function ListRow({
   );
 }
 
-export function FileList({ entries }: { entries: EntryDto[] }) {
+export function FileList({
+  entries,
+  preserveOrder = false,
+}: {
+  entries: EntryDto[];
+  /** Search results arrive already ranked; do not re-sort or group them. */
+  preserveOrder?: boolean;
+}) {
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
   const path = useExplorer((state) => state.path);
@@ -322,8 +329,11 @@ export function FileList({ entries }: { entries: EntryDto[] }) {
   const ROW_HEIGHT = DENSITY_ROW_HEIGHT[density] ?? DEFAULT_ROW_HEIGHT;
 
   const list = useMemo(
-    () => sortEntriesCached(entries, sortKey, sortDir),
-    [entries, sortKey, sortDir],
+    () =>
+      preserveOrder
+        ? entries
+        : sortEntriesCached(entries, sortKey, sortDir),
+    [entries, preserveOrder, sortKey, sortDir],
   );
 
   type Row =
@@ -331,7 +341,7 @@ export function FileList({ entries }: { entries: EntryDto[] }) {
     | { type: "entry"; entry: EntryDto; key: string };
 
   const rowModel = useMemo<Row[]>(() => {
-    const groups = groupEntries(list, groupKey);
+    const groups = preserveOrder || groupKey === "none" ? null : groupEntries(list, groupKey);
     if (!groups) {
       return list.map((entry) => ({ type: "entry", entry, key: entry.path }));
     }
@@ -348,7 +358,7 @@ export function FileList({ entries }: { entries: EntryDto[] }) {
       }
     }
     return out;
-  }, [list, groupKey]);
+  }, [list, groupKey, preserveOrder]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   const virtual = useVirtualRows({ count: rowModel.length, rowHeight: ROW_HEIGHT });

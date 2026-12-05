@@ -5,6 +5,7 @@ import { clsx } from "clsx";
 import { useExplorer } from "../store/explorer";
 import { basename } from "../lib/format";
 import { isArchivePath, parseArchivePath } from "../lib/archivePath";
+import { TabBar } from "./TabBar";
 import {
   closeWindow,
   minimizeWindow,
@@ -53,6 +54,7 @@ export function TitleBar() {
   const layout = useExplorer((state) => state.layout);
   const paneActivePath = useExplorer((state) => state.paneActivePath);
   const drives = useExplorer((state) => state.drives);
+  const tabs = useExplorer((state) => state.tabs);
   const displayPath = layout === "1" ? path : paneActivePath || path;
 
   const title = useMemo(() => {
@@ -80,23 +82,32 @@ export function TitleBar() {
   return (
     <header
       data-titlebar
-      data-tauri-drag-region
       onDoubleClick={(event) => {
         if ((event.target as HTMLElement).closest("button")) return;
         void toggleMaximizeWindow();
       }}
-      className="relative flex h-[40px] shrink-0 items-center border-b border-mac-line bg-mac-chrome/85 pl-4 backdrop-blur-2xl"
+      className="relative flex h-[40px] shrink-0 items-center border-b border-mac-line bg-mac-chrome/85 pl-2 backdrop-blur-2xl"
     >
+      {route === "files" && layout === "1" && tabs.length > 0 && (
+        <div className="flex h-full min-w-0 max-w-[62%] items-center">
+          <TabBar inline />
+        </div>
+      )}
+
+      {/* The empty middle stays draggable; tabs and caption buttons sit on top. */}
+      <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
       <div
         data-tauri-drag-region
         className="pointer-events-none absolute inset-x-0 text-center"
       >
-        <div className="mx-auto max-w-[52%] truncate text-[12.5px] font-medium text-mac-text/85">
-          {title}
-        </div>
+        {!(route === "files" && layout === "1" && tabs.length > 0) && (
+          <div className="mx-auto max-w-[52%] truncate text-[12.5px] font-medium text-mac-text/85">
+            {title}
+          </div>
+        )}
       </div>
 
-      <div className="ml-auto flex h-full items-center gap-0.5 pr-2">
+      <div className="flex h-full items-center gap-0.5 pr-2">
         <CaptionButton label="最小化" onPress={() => void minimizeWindow()}>
           <SFMinus size={13} />
         </CaptionButton>

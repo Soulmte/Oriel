@@ -125,6 +125,7 @@ pub struct FileInfo {
     pub size: u64,
     pub mtime_ms: i64,
     pub birthtime_ms: i64,
+    pub atime_ms: i64,
     pub readonly: bool,
     pub is_link: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -144,6 +145,12 @@ pub fn file_info(target: &str) -> Result<FileInfo> {
         size: stat.size,
         mtime_ms: stat.mtime_ms,
         birthtime_ms: stat.birthtime_ms,
+        atime_ms: std::fs::metadata(target)
+            .ok()
+            .and_then(|meta| meta.accessed().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0),
         readonly: stat.readonly,
         is_link: stat.is_link,
         image,

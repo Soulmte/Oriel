@@ -82,8 +82,17 @@ pub struct TransferBody {
 }
 
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct OnePathBody {
     pub path: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalBody {
+    pub path: Option<String>,
+    /// powershell5 / powershell7 / cmd / cmd-admin
+    pub shell: Option<String>,
 }
 
 fn require_path(value: Option<String>) -> ApiResult<String> {
@@ -353,9 +362,13 @@ pub async fn reveal(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn terminal(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
+pub async fn terminal(Json(body): Json<TerminalBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.path)?;
-    tokio::task::spawn_blocking(move || fsops::open_terminal(&target))
+    let shell = body
+        .shell
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "powershell5".to_string());
+    tokio::task::spawn_blocking(move || fsops::open_terminal(&target, &shell))
         .await
         .map_err(|error| CoreError::internal(error.to_string()))??;
     Ok(Json(json!({ "ok": true })))

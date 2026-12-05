@@ -11,6 +11,8 @@ import { LocksDialog } from "./LocksDialog";
 
 /** macOS alert shape: a small sheet, a centred title, buttons bottom-right. */
 const DIALOG = "w-[452px] max-w-[452px] gap-0! rounded-[12px] p-0!";
+/** Get Info is a compact sheet with metadata rows, not an alert. */
+const DIALOG_INFO = "w-[400px] max-w-[400px] gap-0! rounded-[12px] p-0!";
 /** Process lists need one more column than an alert. */
 const DIALOG_WIDE = "w-[566px] max-w-[566px] gap-0! rounded-[12px] p-0!";
 const HEADER = "justify-center px-5 pb-0 pt-4";
@@ -108,12 +110,24 @@ export function Dialogs() {
   // The batch rename dialog is its own modal; keeping this one closed avoids
   // two backdrops fighting over the focus trap.
   const isOpen = dialog !== null && dialog.kind !== "batch-rename";
-  const errorDialog = dialog?.kind === "error" ? dialog : null;
-  const propertiesDialog = dialog?.kind === "properties" ? dialog : null;
-  const locksDialog = dialog?.kind === "locks" ? dialog : null;
-  const conflictDialog = dialog?.kind === "conflict" ? dialog : null;
-  const removeDialog = dialog?.kind === "confirm-remove" ? dialog : null;
-  const purgeDialog = dialog?.kind === "confirm-purge" ? dialog : null;
+
+  // HeroUI keeps the sheet mounted while it animates out, but `dialog` is
+  // already null by then. Reuse the last one so the exit frame keeps showing
+  // the same content instead of falling through to the rename form.
+  const lastDialog = useRef<DialogState | null>(null);
+  useEffect(() => {
+    if (dialog) lastDialog.current = dialog;
+  }, [dialog]);
+  const active = dialog ?? lastDialog.current;
+
+  const errorDialog = active?.kind === "error" ? active : null;
+  const propertiesDialog = active?.kind === "properties" ? active : null;
+  const locksDialog = active?.kind === "locks" ? active : null;
+  const conflictDialog = active?.kind === "conflict" ? active : null;
+  const removeDialog = active?.kind === "confirm-remove" ? active : null;
+  const purgeDialog = active?.kind === "confirm-purge" ? active : null;
+  const closeTabDialog = active?.kind === "confirm-close-tab" ? active : null;
+  const closeTab = useExplorer((state) => state.closeTab);
 
   const entry = shown?.kind === "rename" ? shown.entry : null;
   const isDirectory =
@@ -159,7 +173,11 @@ export function Dialogs() {
       }}
     >
       <Modal.Container placement="center">
-        <Modal.Dialog className={locksDialog ? DIALOG_WIDE : DIALOG}>
+        <Modal.Dialog
+          className={
+            locksDialog ? DIALOG_WIDE : propertiesDialog ? DIALOG_INFO : DIALOG
+          }
+        >
           {locksDialog ? (
             <LocksDialog path={locksDialog.path} onClose={closeDialog} />
           ) : propertiesDialog ? (
@@ -256,6 +274,31 @@ export function Dialogs() {
                   }}
                 >
                   {purgeDialog.all ? "清空" : "永久删除"}
+                </Button>
+              </Modal.Footer>
+            </>
+          ) : closeTabDialog ? (
+            <>
+              <Modal.Header className={HEADER}>
+                <Modal.Heading className={HEADING}>关闭标签页？</Modal.Heading>
+              </Modal.Header>
+              <Modal.Body className={BODY}>
+                <p className="text-center text-[12px] leading-5 text-mac-muted">
+                  {closeTabDialog.message}
+                </p>
+              </Modal.Body>
+              <Modal.Footer className={FOOTER}>
+                <Button className={SECONDARY} onPress={closeDialog}>
+                  取消
+                </Button>
+                <Button
+                  onPress={() => {
+                    const { tabId } = closeTabDialog;
+                    closeDialog();
+                    closeTab(tabId, true);
+                  }}
+                >
+                  关闭标签页
                 </Button>
               </Modal.Footer>
             </>

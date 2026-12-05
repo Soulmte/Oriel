@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "@heroui/react";
 import {
   SFArrowCounterclockwise,
-  SFChevronRight,
   SFArrowUpRightSquare,
+  SFChevronRight,
 } from "sf-symbols-lib/dualtone";
 import { APP_VERSION, GITHUB_URL, GITEE_URL } from "@oriel/shared";
 import type { UpdateInfoDto } from "@oriel/shared";
@@ -15,6 +14,13 @@ import { formatBytes } from "../../lib/format";
 import { Markdown } from "../../lib/markdown";
 import { assetUrls, pickPrimaryAsset } from "../../lib/update";
 import { SettingsPageHeader, SettingsRow, SettingsSection } from "./shared";
+
+const ACTION =
+  "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 text-[12px] " +
+  "outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-mac-blue/50 " +
+  "disabled:pointer-events-none disabled:opacity-40";
+const PRIMARY = `${ACTION} bg-mac-blue text-white hover:bg-mac-blue/90`;
+const SECONDARY = `${ACTION} bg-mac-surface text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] hover:bg-black/[0.04] dark:hover:bg-white/[0.08]`;
 
 /**
  * GitHub appends `**Full Changelog**: <url>` to every generated release. That
@@ -103,14 +109,6 @@ export function SettingsAbout() {
     setShowLatestNotes(false);
   }, [update?.latest]);
 
-  const status = (() => {
-    if (!update) return "正在检查…";
-    if (!update.configured) return "未配置更新源";
-    if (update.error) return `检查失败：${update.error}`;
-    if (update.newer && update.latest) return `发现新版本 ${update.latest}`;
-    return "已是最新版本";
-  })();
-
   const compareAction = compareUrl ? (
     <button
       type="button"
@@ -140,6 +138,43 @@ export function SettingsAbout() {
     </div>
   );
 
+  const downloaded = download?.status === "done" ? download.created[0] : undefined;
+  const installable = Boolean(downloaded && /\.(exe|msi)$/i.test(downloaded));
+  const downloading =
+    download?.status === "running" || download?.status === "queued";
+  const published = update?.publishedAt
+    ? new Date(update.publishedAt).toLocaleDateString()
+    : "";
+
+  const statusDetail = (() => {
+    if (!update) return "正在检查…";
+    if (!update.configured) return "未配置更新源";
+    if (update.error) return `检查失败：${update.error}`;
+    if (update.newer && update.latest) {
+      return `发现新版本 v${update.latest} · 当前 v${update.current}`;
+    }
+    return `已是最新版本 · 当前 v${update.current}`;
+  })();
+
+  const startDownload = async () => {
+    if (!primaryAsset) return;
+    const id = await downloadUpdate(
+      assetUrls(primaryAsset),
+      primaryAsset.name,
+      primaryAsset.size,
+    );
+    if (id) setDownloadId(id);
+  };
+
+  const install = async () => {
+    if (!downloaded) return;
+    try {
+      await installUpdate(downloaded);
+    } catch (error) {
+      notify(errorMessage(error));
+    }
+  };
+
   return (
     <>
       <SettingsPageHeader title="关于" detail="版本、更新与恢复默认设置" />
@@ -147,9 +182,9 @@ export function SettingsAbout() {
       <SettingsSection title="版本">
         <SettingsRow
           title="Oriel"
-          detail={`${APP_VERSION} · Tauri 2 + React 19 + HeroUI`}
+          detail="把 Finder 的清爽带到 Windows：找文件更快，整理更顺手，少一点打断。"
         >
-          <span className="text-[12px] tabular-nums text-mac-muted">
+          <span className="rounded-[5px] bg-black/[0.06] px-2 py-0.5 text-[11.5px] tabular-nums text-mac-text dark:bg-white/10">
             v{APP_VERSION}
           </span>
         </SettingsRow>
@@ -160,7 +195,7 @@ export function SettingsAbout() {
           <button
             type="button"
             onClick={() => void api.openPath(GITHUB_URL)}
-            className="flex h-7 items-center gap-1.5 rounded-[6px] bg-mac-surface px-2.5 text-[12px] text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+            className={SECONDARY}
           >
             github.com/Soulmte/Oriel
             <SFArrowUpRightSquare size={11} className="text-mac-muted" />
@@ -171,7 +206,7 @@ export function SettingsAbout() {
           <button
             type="button"
             onClick={() => void api.openPath(GITEE_URL)}
-            className="flex h-7 items-center gap-1.5 rounded-[6px] bg-mac-surface px-2.5 text-[12px] text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08]"
+            className={SECONDARY}
           >
             gitee.com/rain-drops/oriel
             <SFArrowUpRightSquare size={11} className="text-mac-muted" />
@@ -180,31 +215,97 @@ export function SettingsAbout() {
       </SettingsSection>
 
       <SettingsSection title="更新">
-        <SettingsRow title="检查更新" detail={status}>
+        <SettingsRow title="检查更新" detail={statusDetail}>
           <div className="flex items-center gap-2">
-            {update?.url && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onPress={() => void api.openPath(update.url as string)}
-              >
-                打开发布页
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="secondary"
-              isPending={checking}
-              onPress={() => void check(true)}
+            {update?.newer && update.latest &&
+              (downloaded ? (
+                installable ? (
+                  <button type="button" className={PRIMARY} onClick={() => void install()}>
+                    立即安装并退出
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className={PRIMARY}
+                    onClick={() => void api.openPath(downloaded)}
+                  >
+                    打开安装包
+                  </button>
+                )
+              ) : primaryAsset ? (
+                <button
+                  type="button"
+                  className={PRIMARY}
+                  disabled={downloading}
+                  onClick={() => void startDownload()}
+                >
+                  {downloading ? "正在下载…" : `更新到 v${update.latest}`}
+                </button>
+              ) : update.url ? (
+                <button
+                  type="button"
+                  className={SECONDARY}
+                  onClick={() => void api.openPath(update.url as string)}
+                >
+                  打开发布页
+                </button>
+              ) : null)}
+
+            <button
+              type="button"
+              className={SECONDARY}
+              disabled={checking}
+              onClick={() => void check(true)}
             >
-              <SFArrowCounterclockwise size={14} />
+              <SFArrowCounterclockwise
+                size={13}
+                className={checking ? "animate-spin" : undefined}
+              />
               重新检查
-            </Button>
+            </button>
           </div>
         </SettingsRow>
 
+        {download && (
+          <div className="border-t border-mac-line px-3.5 py-2.5">
+            <div className="flex items-center gap-2">
+              <div className="h-[5px] flex-1 overflow-hidden rounded-full bg-black/[0.09] dark:bg-white/12">
+                <div
+                  className={
+                    download.status === "failed"
+                      ? "h-full rounded-full bg-[#ff453a] transition-[width] duration-200"
+                      : "h-full rounded-full bg-mac-blue transition-[width] duration-200"
+                  }
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+              <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-mac-muted">
+                {Math.round(percent)}%
+              </span>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-mac-muted">
+              {(download.bytesTotal ?? 0) > 0 && (
+                <span>
+                  {formatBytes(download.bytesDone ?? 0)} /{" "}
+                  {formatBytes(download.bytesTotal ?? 0)}
+                </span>
+              )}
+              {(taskSpeeds[download.id] ?? 0) > 0 && (
+                <span>{formatBytes(taskSpeeds[download.id] ?? 0)}/s</span>
+              )}
+              {download.status === "done" && <span>下载完成</span>}
+              {download.status === "cancelled" && <span>已取消</span>}
+              {download.status === "failed" && (
+                <span className="text-[#ff453a]">
+                  {download.error ?? "下载失败"}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {update && !update.configured && (
-          <div className="px-3.5 py-3 text-[12px] leading-5 text-mac-muted">
+          <div className="border-t border-mac-line px-3.5 py-2.5 text-[12px] leading-5 text-mac-muted">
             尚未配置更新源。启动服务时设置环境变量
             <code className="mx-1 rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] dark:bg-white/[0.07]">
               ORIEL_UPDATE_REPO=owner/repo
@@ -214,181 +315,57 @@ export function SettingsAbout() {
         )}
 
         {update?.configured && update.error && (
-          <div className="px-3.5 py-3 text-[12px] leading-5 text-[#ff9f0a]">
+          <div className="border-t border-mac-line px-3.5 py-2.5 text-[12px] leading-5 text-[#ff9f0a]">
             检查失败：{update.error}
           </div>
         )}
 
         {update?.configured && !update.error && update.latest && (
-          <div className="min-w-0 border-b border-mac-line px-3.5 py-3">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-[13px] font-medium text-mac-text">
-                {update.newer ? `发现新版本 v${update.latest}` : "已是最新版本"}
-              </span>
-              <span className="rounded-[4px] bg-black/[0.06] px-1.5 py-0.5 text-[10.5px] tabular-nums text-mac-muted dark:bg-white/10">
-                当前 v{update.current}
-              </span>
-              {update.newer && (
-                <span className="rounded-[4px] bg-mac-blue/10 px-1.5 py-0.5 text-[10.5px] font-medium text-mac-blue">
-                  有可用更新
+          <div className="border-t border-mac-line px-3.5 py-3">
+            <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              {update.newer ? (
+                <span className="text-[11.5px] font-medium text-mac-muted">
+                  {releaseLabel ?? `v${update.latest}`} 更新内容
+                  {published ? ` · ${published}` : ""}
                 </span>
-              )}
-            </div>
-
-            <p className="mt-1 text-[11.5px] text-mac-muted">
-              {update.newer ? "最新发布" : "最近发布"} v{update.latest}
-              {update.publishedAt
-                ? ` · ${new Date(update.publishedAt).toLocaleDateString()}`
-                : ""}
-            </p>
-
-            {update.newer && primaryAsset && (
-              <div className="mt-3 flex flex-col gap-2">
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    isDisabled={
-                      download?.status === "running" || download?.status === "queued"
+              ) : (
+                <button
+                  type="button"
+                  aria-expanded={showLatestNotes}
+                  onClick={() => setShowLatestNotes((value) => !value)}
+                  className="flex items-center gap-1 text-[11.5px] text-mac-muted transition-colors hover:text-mac-text"
+                >
+                  <SFChevronRight
+                    size={11}
+                    className={
+                      showLatestNotes
+                        ? "rotate-90 transition-transform"
+                        : "transition-transform"
                     }
-                    onPress={async () => {
-                      const id = await downloadUpdate(
-                        assetUrls(primaryAsset),
-                        primaryAsset.name,
-                        primaryAsset.size,
-                      );
-                      if (id) setDownloadId(id);
-                    }}
-                  >
-                    下载 {primaryAsset.name}
-                    {primaryAsset.size > 0 ? `（${formatBytes(primaryAsset.size)}）` : ""}
-                  </Button>
-                  {download?.status === "done" && download.created[0] && (
-                    <>
-                      {/\.(exe|msi)$/i.test(download.created[0]) && (
-                        <Button
-                          size="sm"
-                          onPress={async () => {
-                            try {
-                              await installUpdate(download.created[0] as string);
-                            } catch (error) {
-                              notify(errorMessage(error));
-                            }
-                          }}
-                        >
-                          立即安装并退出
-                        </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onPress={() => void api.openPath(download.created[0] as string)}
-                      >
-                        打开安装包
-                      </Button>
-                    </>
-                  )}
-                  {download?.status === "failed" && (
-                    <span className="text-[11.5px] text-[#ff453a]">
-                      {download.error ?? "下载失败"}
-                    </span>
-                  )}
-                </div>
-
-                {download && (
-                  <div className="flex flex-col gap-1">
-                    <div className="h-[5px] overflow-hidden rounded-full bg-black/[0.09] dark:bg-white/12">
-                      <div
-                        className={
-                          download.status === "failed"
-                            ? "h-full rounded-full bg-[#ff453a] transition-[width] duration-200"
-                            : "h-full rounded-full bg-mac-blue transition-[width] duration-200"
-                        }
-                        style={{ width: `${percent}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px] tabular-nums text-mac-muted">
-                      <span>{Math.round(percent)}%</span>
-                      {(download.bytesTotal ?? 0) > 0 && (
-                        <span>
-                          {formatBytes(download.bytesDone ?? 0)} /{" "}
-                          {formatBytes(download.bytesTotal ?? 0)}
-                        </span>
-                      )}
-                      {(taskSpeeds[download.id] ?? 0) > 0 && (
-                        <span>{formatBytes(taskSpeeds[download.id] ?? 0)}/s</span>
-                      )}
-                      {download.status === "cancelled" && <span>已取消</span>}
-                      {download.status === "done" && <span>下载完成</span>}
-                    </div>
-                  </div>
-                )}
-
-                {download?.status === "done" && (
-                  <p className="text-[11px] leading-4 text-mac-muted">
-                    「立即安装」会退出 Oriel 并在后台静默安装，不会弹出卸载/安装向导；装完重新打开即可。
-                  </p>
-                )}
-              </div>
-            )}
-
-            {update.newer ? (
-              <div className="mt-3.5">
-                <div className="mb-1.5 flex items-baseline justify-between gap-3">
-                  <span className="text-[11.5px] font-medium text-mac-muted">
-                    {releaseLabel ?? `v${update.latest}`} 更新内容
-                  </span>
-                  {compareAction}
-                </div>
-                {notesContent}
-              </div>
-            ) : (
-              <div className="mt-2.5">
-                <div className="flex items-center justify-between gap-3">
+                  />
+                  最近版本 {releaseLabel ?? `v${update.latest}`} 的更新说明
+                </button>
+              )}
+              <div className="flex items-center gap-3">
+                {update.url && (
                   <button
                     type="button"
-                    aria-expanded={showLatestNotes}
-                    onClick={() => setShowLatestNotes((value) => !value)}
-                    className="flex items-center gap-1 text-[11.5px] text-mac-muted transition-colors hover:text-mac-text"
+                    onClick={() => void api.openPath(update.url as string)}
+                    className="text-[11px] text-mac-blue hover:underline"
                   >
-                    <SFChevronRight
-                      size={11}
-                      className={
-                        showLatestNotes
-                          ? "rotate-90 transition-transform"
-                          : "transition-transform"
-                      }
-                    />
-                    最近版本 {releaseLabel ?? `v${update.latest}`} 的更新说明
+                    打开发布页
                   </button>
-                  {compareAction}
-                </div>
-                {showLatestNotes && <div className="mt-2">{notesContent}</div>}
+                )}
+                {compareAction}
               </div>
-            )}
+            </div>
 
-            {update.assets.length > 0 && (
-              <div className="mt-3">
-                <div className="text-[11px] font-medium text-mac-muted">
-                  发布文件
-                </div>
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {update.assets.map((asset) => (
-                    <span
-                      key={asset.name}
-                      title={asset.url}
-                      className="max-w-full truncate rounded-[5px] bg-black/[0.045] px-2 py-1 font-mono text-[10.5px] text-mac-text dark:bg-white/[0.06]"
-                    >
-                      {asset.name}
-                      {asset.size > 0 && (
-                        <span className="ml-1 font-sans text-mac-muted">
-                          {formatBytes(asset.size)}
-                        </span>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              </div>
+            {update.newer || showLatestNotes ? notesContent : null}
+
+            {update.newer && downloaded && installable && !downloading && (
+              <p className="mt-2 text-[11px] leading-4 text-mac-muted">
+                「立即安装并退出」会在后台静默安装，不会弹出安装向导；装完重新打开即可。
+              </p>
             )}
           </div>
         )}
@@ -399,18 +376,18 @@ export function SettingsAbout() {
           title="恢复默认设置"
           detail="视图、排序、外观、右键菜单全部回到初始状态"
         >
-          <Button
-            size="sm"
-            variant="secondary"
-            onPress={() => {
+          <button
+            type="button"
+            className={SECONDARY}
+            onClick={() => {
               resetPreferences();
               resetContextMenuPrefs();
               setTheme("system");
             }}
           >
-            <SFArrowCounterclockwise size={14} />
+            <SFArrowCounterclockwise size={13} />
             恢复默认
-          </Button>
+          </button>
         </SettingsRow>
       </SettingsSection>
 

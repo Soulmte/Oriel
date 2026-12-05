@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import {
   SFExclamationmarkTriangleFill,
-  SFFolderBadgePlus,
-  SFFolderFill,
+  SFFolder,
   SFMagnifyingglass,
 } from "sf-symbols-lib/dualtone";
 import { Button, Spinner } from "@heroui/react";
 import { useExplorer } from "../store/explorer";
 import { isArchivePath } from "../lib/archivePath";
+import { SEARCH_RESULT_LIMIT } from "../lib/searchQuery";
 import { FileGrid } from "./FileGrid";
 import { FileList } from "./FileList";
 
@@ -38,16 +38,15 @@ function CenteredState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="grid h-full place-items-center px-6">
-      <div className="flex max-w-sm flex-col items-center gap-3 text-center">
-        <div className="grid size-14 place-items-center rounded-2xl bg-black/[0.04] text-mac-muted dark:bg-white/[0.06]">
-          {icon}
-        </div>
-        <div className="text-[14px] font-medium text-mac-text">{title}</div>
+    <div className="grid h-full place-items-center px-6 pb-6">
+      <div className="flex max-w-[300px] flex-col items-center text-center">
+        {/* macOS empty states are a bare symbol: no tinted tile behind it. */}
+        <div className="mb-3 text-mac-muted/45">{icon}</div>
+        <div className="text-[13px] font-semibold text-mac-text/90">{title}</div>
         {detail && (
-          <div className="text-[12px] leading-5 text-mac-muted">{detail}</div>
+          <div className="mt-1 text-[11.5px] leading-5 text-mac-muted">{detail}</div>
         )}
-        {action}
+        {action && <div className="mt-4">{action}</div>}
       </div>
     </div>
   );
@@ -65,6 +64,8 @@ export function ContentArea() {
   const searchTruncated = useExplorer((state) => state.searchTruncated);
   const searchScanned = useExplorer((state) => state.searchScanned);
   const searchTimedOut = useExplorer((state) => state.searchTimedOut);
+  const searchScanCapped = useExplorer((state) => state.searchScanCapped);
+  const searchLimitReached = useExplorer((state) => state.searchLimitReached);
   const stopSearch = useExplorer((state) => state.stopSearch);
   const reload = useExplorer((state) => state.reload);
   const path = useExplorer((state) => state.path);
@@ -78,6 +79,16 @@ export function ContentArea() {
   // browser cancels the drag, so it is parked off-screen until the drag ends.
   const frozen = dragging && frozenEntries !== null && frozenPath !== path;
 
+  // Truncation has several causes; naming the right one keeps a precise
+  // query from looking like the keyword itself was too broad.
+  const truncationNotice = searchTimedOut
+    ? `已扫描 ${searchScanned.toLocaleString()} 项后超时，结果可能不完整`
+    : searchScanCapped
+      ? `已扫描 ${searchScanned.toLocaleString()} 项，未覆盖全部位置；切到「此磁盘」或「当前文件夹」可获完整结果`
+      : searchLimitReached
+        ? `结果达到 ${SEARCH_RESULT_LIMIT.toLocaleString()} 条上限，可缩小关键词`
+        : "搜索已停止，结果是停止前的部分结果";
+
   if ((!ready || loading) && entries.length === 0 && !error) {
     return (
       <div className="min-h-0 flex-1 bg-mac-surface">
@@ -90,7 +101,7 @@ export function ContentArea() {
     return (
       <div className="min-h-0 flex-1 bg-mac-surface">
         <CenteredState
-          icon={<SFExclamationmarkTriangleFill size={24} className="text-[#ff9f0a]" />}
+          icon={<SFExclamationmarkTriangleFill size={38} className="text-[#ff9f0a]/80" />}
           title="无法打开此位置"
           detail={error}
           action={
@@ -138,12 +149,14 @@ export function ContentArea() {
       return (
         <div className="min-h-0 flex-1 bg-mac-surface">
           <CenteredState
-            icon={<SFMagnifyingglass size={24} />}
+            icon={<SFMagnifyingglass size={38} className="text-mac-muted/50" />}
             title={`找不到 “${query.trim()}”`}
             detail={
               searchTimedOut
                 ? `已扫描 ${searchScanned.toLocaleString()} 项后超时，结果可能不完整。可以把搜索范围切到「当前文件夹」，或换个关键词再试。`
-                : `已扫描 ${searchScanned.toLocaleString()} 项。请尝试其他关键词，或换一个文件夹再搜索。`
+                : searchScanCapped
+                  ? `已扫描 ${searchScanned.toLocaleString()} 项，未覆盖全部位置。把范围切到「此磁盘」或「当前文件夹」再试。`
+                  : `已扫描 ${searchScanned.toLocaleString()} 项。请尝试其他关键词，或换一个文件夹再搜索。`
             }
           />
         </div>
@@ -169,17 +182,13 @@ export function ContentArea() {
             </>
           )}
           {!searching && searchTruncated && (
-            <span className="text-[#ff9f0a]">
-              {searchTimedOut
-                ? `· 已扫描 ${searchScanned.toLocaleString()} 项后超时，结果可能不完整`
-                : "· 结果已截断"}
-            </span>
+            <span className="text-[#ff9f0a]">· {truncationNotice}</span>
           )}
         </div>
         {view === "grid" ? (
-          <FileGrid entries={results} />
+          <FileGrid entries={results} preserveOrder />
         ) : (
-          <FileList entries={results} />
+          <FileList entries={results} preserveOrder />
         )}
       </div>
     );
@@ -196,31 +205,27 @@ export function ContentArea() {
       </div>
 
       {entries.length === 0 && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center px-6">
-          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
-            <div className="grid size-14 place-items-center rounded-2xl bg-black/[0.04] text-mac-muted dark:bg-white/[0.06]">
-              <SFFolderFill size={24} className="text-[var(--folder-tint)]" />
-            </div>
-            <div className="text-[14px] font-medium text-mac-text">
-              {isArchivePath(path) ? "归档为空" : "文件夹为空"}
-            </div>
-            <div className="text-[12px] leading-5 text-mac-muted">
-              {isArchivePath(path)
+        <div className="pointer-events-none absolute inset-0">
+          <CenteredState
+            icon={<SFFolder size={48} className="text-mac-muted/40" />}
+            title={isArchivePath(path) ? "归档为空" : "文件夹为空"}
+            detail={
+              isArchivePath(path)
                 ? "归档内容只读，先解压再编辑。"
-                : "右键或按 Ctrl+Shift+N 新建。"}
-            </div>
-            {!isArchivePath(path) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                className="pointer-events-auto"
-                onPress={() => openDialog({ kind: "new-folder" })}
-              >
-                <SFFolderBadgePlus size={14} />
-                新建文件夹
-              </Button>
-            )}
-          </div>
+                : "右键或按 Ctrl+Shift+N 新建文件夹"
+            }
+            action={
+              !isArchivePath(path) ? (
+                <button
+                  type="button"
+                  onClick={() => openDialog({ kind: "new-folder" })}
+                  className="pointer-events-auto h-7 rounded-[8px] border border-black/[0.14] bg-[#f7f7f9] px-3.5 text-[12.5px] font-medium text-mac-text/90 shadow-[0_0.5px_1.5px_rgba(0,0,0,0.08)] outline-none transition-colors hover:bg-[#f1f1f4] focus-visible:ring-2 focus-visible:ring-mac-blue/60 active:bg-[#e7e7ea] dark:border-white/[0.14] dark:bg-white/[0.1] dark:hover:bg-white/[0.16] dark:active:bg-white/[0.07]"
+                >
+                  新建文件夹
+                </button>
+              ) : null
+            }
+          />
         </div>
       )}
 

@@ -25,6 +25,8 @@ export function SettingsBrowsing() {
   const setShowHidden = useExplorer((state) => state.setShowHidden);
   const startLocation = useExplorer((state) => state.startLocation);
   const setStartLocation = useExplorer((state) => state.setStartLocation);
+  const restoreTabs = useExplorer((state) => state.restoreTabs);
+  const setRestoreTabs = useExplorer((state) => state.setRestoreTabs);
   const showExtensions = useExplorer((state) => state.appearance.showExtensions);
   const setAppearance = useExplorer((state) => state.setAppearance);
   const showThumbnails = useExplorer((state) => state.showThumbnails);
@@ -153,11 +155,11 @@ export function SettingsBrowsing() {
         </SettingsRow>
 
         <SettingsRow
-          title="选中时显示快捷操作栏"
-          detail="选中项目时在窗口底部浮出一排常用操作，不必每次都右键"
+          title="选中时在状态栏显示操作"
+          detail="选中项目时在窗口底部状态栏内显示常用操作，不必每次都右键"
         >
           <SettingsSwitch
-            label="选中时显示快捷操作栏"
+            label="选中时在状态栏显示操作"
             selected={selectionBar}
             onChange={setSelectionBar}
           />
@@ -188,6 +190,17 @@ export function SettingsBrowsing() {
               个人文件夹
             </ToggleButton>
           </ToggleButtonGroup>
+        </SettingsRow>
+
+        <SettingsRow
+          title="恢复上次的标签页"
+          detail="启动位置为「上次位置」时，重新打开上次所有的标签页"
+        >
+          <SettingsSwitch
+            label="恢复上次的标签页"
+            selected={restoreTabs}
+            onChange={setRestoreTabs}
+          />
         </SettingsRow>
       </SettingsSection>
     </>

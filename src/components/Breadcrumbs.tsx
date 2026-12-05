@@ -10,15 +10,21 @@ import {
   parseArchivePath,
 } from "../lib/archivePath";
 import { SFArchiveboxFill } from "sf-symbols-lib/dualtone";
+import { SFXmark } from "sf-symbols-lib/dualtone";
 import { EDIT_PATH_EVENT } from "../lib/pathEvents";
+import { dateLabel, kindLabel, sizeLabel } from "../lib/searchFilters";
 
-export function Breadcrumbs() {
+export function Breadcrumbs({ inline = false }: { inline?: boolean }) {
   const path = useExplorer((state) => state.path);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
   const drives = useExplorer((state) => state.drives);
   const query = useExplorer((state) => state.query);
+  const searchText = useExplorer((state) => state.searchText);
+  const searchFilters = useExplorer((state) => state.searchFilters);
+  const setSearchFilters = useExplorer((state) => state.setSearchFilters);
   const navigate = useExplorer((state) => state.navigate);
   const notify = useExplorer((state) => state.notify);
+  const clearSearch = useExplorer((state) => state.clearSearch);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -43,10 +49,13 @@ export function Breadcrumbs() {
   }, [path, platform]);
 
   const beginEdit = useCallback(() => {
+    // Going to a folder is a navigation intent; drop the search so the path
+    // editor is actually visible instead of the search summary bar.
+    clearSearch();
     setDraft(path);
     setInvalid(false);
     setEditing(true);
-  }, [path]);
+  }, [path, clearSearch]);
 
   useEffect(() => {
     const handler = () => beginEdit();
@@ -83,20 +92,16 @@ export function Breadcrumbs() {
     }
   }, [draft, navigate, notify, path, platform]);
 
-  if (query.trim()) {
-    return (
-      <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-mac-line bg-mac-surface px-3 text-[12px] text-mac-muted">
-        <SFMagnifyingglass size={14} />
-        <span>
-          正在 “{path}” 中搜索 <span className="font-medium text-mac-text">“{query.trim()}”</span>
-        </span>
-      </div>
-    );
-  }
-
   if (editing) {
     return (
-      <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-mac-line bg-mac-surface px-3.5">
+      <div
+        className={clsx(
+          "flex items-center gap-1.5",
+          inline
+            ? "h-7 min-w-0 flex-1 rounded-[7px] border border-black/[0.04] bg-black/[0.035] px-2 dark:border-white/[0.06] dark:bg-white/[0.05]"
+            : "h-8 shrink-0 border-b border-mac-line bg-mac-surface px-3.5",
+        )}
+      >
         <SFFolderFill className="shrink-0 text-mac-blue" size={14} />
         <input
           ref={inputRef}
@@ -123,14 +128,84 @@ export function Breadcrumbs() {
             invalid ? "ring-1 ring-[#ff453a]" : "ring-1 ring-mac-blue/70",
           )}
         />
-        <span className="shrink-0 text-[11px] text-mac-muted">Enter 前往 · Esc 取消</span>
+        <span className={clsx("shrink-0 text-[11px] text-mac-muted", inline && "hidden")}>
+          Enter 前往 · Esc 取消
+        </span>
+      </div>
+    );
+  }
+
+  if (query.trim()) {
+    const chips = [
+      ...searchFilters.kinds.map((value) => ({
+        key: `kind:${value}`,
+        label: kindLabel(value) ?? value,
+        remove: () =>
+          setSearchFilters({
+            ...searchFilters,
+            kinds: searchFilters.kinds.filter((item) => item !== value),
+          }),
+      })),
+      ...(searchFilters.date
+        ? [
+            {
+              key: "date",
+              label: dateLabel(searchFilters.date) ?? "修改时间",
+              remove: () => setSearchFilters({ ...searchFilters, date: null }),
+            },
+          ]
+        : []),
+      ...(searchFilters.size
+        ? [
+            {
+              key: "size",
+              label: sizeLabel(searchFilters.size) ?? "大小",
+              remove: () => setSearchFilters({ ...searchFilters, size: null }),
+            },
+          ]
+        : []),
+    ];
+
+    return (
+      <div
+        className={clsx(
+          "flex items-center gap-1.5 overflow-hidden text-[12px] text-mac-muted",
+          inline
+            ? "h-7 min-w-0 flex-1 rounded-[7px] border border-black/[0.04] bg-black/[0.035] px-2 dark:border-white/[0.06] dark:bg-white/[0.05]"
+            : "h-8 shrink-0 border-b border-mac-line bg-mac-surface px-3",
+        )}
+      >
+        <SFMagnifyingglass size={14} className="shrink-0" />
+        <span className="min-w-0 truncate">正在 “{path}” 中搜索</span>
+        {chips.map((chip) => (
+          <button
+            key={chip.key}
+            type="button"
+            onClick={chip.remove}
+            title={`移除筛选：${chip.label}`}
+            className="flex shrink-0 items-center gap-1 rounded-full bg-mac-blue/15 px-2 py-0.5 text-[11px] text-mac-blue transition-colors hover:bg-mac-blue/25"
+          >
+            {chip.label}
+            <SFXmark size={7} />
+          </button>
+        ))}
+        {searchText.trim() && (
+          <span className="min-w-0 truncate font-medium text-mac-text">
+            “{searchText.trim()}”
+          </span>
+        )}
       </div>
     );
   }
 
   return (
     <div
-      className="group flex h-8 shrink-0 items-center gap-0.5 overflow-hidden border-b border-mac-line bg-mac-surface px-3.5 text-[12px]"
+      className={clsx(
+        "group flex min-w-0 items-center gap-0.5 overflow-hidden text-[12px]",
+        inline
+          ? "h-7 flex-1 rounded-[7px] border border-black/[0.04] bg-black/[0.035] px-2 dark:border-white/[0.06] dark:bg-white/[0.05]"
+          : "h-8 shrink-0 border-b border-mac-line bg-mac-surface px-3.5",
+      )}
       onDoubleClick={(event) => {
         // Double-clicking the empty part of the bar opens the path editor, the
         // same way Finder does.
@@ -241,7 +316,10 @@ export function Breadcrumbs() {
         type="button"
         title="编辑路径（Ctrl+L）"
         onClick={beginEdit}
-        className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] text-mac-muted opacity-0 transition-opacity hover:bg-black/[0.05] hover:text-mac-text group-hover:opacity-100 dark:hover:bg-white/10"
+        className={clsx(
+          "ml-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] text-mac-muted opacity-0 transition-opacity hover:bg-black/[0.05] hover:text-mac-text group-hover:opacity-100 dark:hover:bg-white/10",
+          inline && "hidden",
+        )}
       >
         ⌘L
       </button>

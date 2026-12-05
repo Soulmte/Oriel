@@ -14,17 +14,21 @@ import {
   Pencil,
   RefreshCw,
   Scissors,
+  LassoSelect,
   Settings2,
+  Terminal,
   Trash2,
   Undo2,
 } from "lucide-react";
-import type { MenuItem } from "../PopupMenu";
+import { SFFolderFillBadgePlus } from "sf-symbols-lib/dualtone";
+import type { MenuItem, QuickAction } from "../PopupMenu";
 import { MENU_SURFACE_CLASS, MenuPreview } from "../PopupMenu";
 import { useExplorer } from "../../store/explorer";
 import { api } from "../../lib/api";
 import {
   BUILTIN_MENU_ITEMS,
   DUPLICATED_VERBS,
+  QUICK_MENU_ITEMS,
   SHELL_VERB_LIMIT,
   normalizeVerbLabel,
 } from "../../lib/contextMenuPrefs";
@@ -41,15 +45,8 @@ import {
 
 const SHORTCUTS: Record<string, string> = {
   open: "Enter",
-  copy: "Ctrl+C",
-  cut: "Ctrl+X",
-  rename: "F2",
-  trash: "Delete",
   delete: "Shift+Delete",
-  "new-folder": "Ctrl+Shift+N",
-  "canvas-paste": "Ctrl+V",
-  "canvas-undo": "Ctrl+Z",
-  "canvas-refresh": "Ctrl+R",
+  "canvas-select-all": "Ctrl+A",
 };
 
 /** Extensions that make poor samples (they barely add any shell verbs). */
@@ -60,6 +57,7 @@ const MENU_ICONS: Record<string, ReactNode> = {
   open: <FolderOpen className="size-3.5" />,
   "show-info": <Info className="size-3.5" />,
   properties: <Settings2 className="size-3.5" />,
+  "file-locks": <MoreHorizontal className="size-3.5" />,
   copy: <Copy className="size-3.5" />,
   cut: <Scissors className="size-3.5" />,
   "paste-into": <ClipboardPaste className="size-3.5" />,
@@ -69,12 +67,23 @@ const MENU_ICONS: Record<string, ReactNode> = {
   trash: <Trash2 className="size-3.5" />,
   delete: <Trash2 className="size-3.5" />,
   "native-menu": <MoreHorizontal className="size-3.5" />,
-  "new-folder": <FolderPlus className="size-3.5" />,
-  "canvas-paste": <ClipboardPaste className="size-3.5" />,
-  "canvas-undo": <Undo2 className="size-3.5" />,
-  "canvas-refresh": <RefreshCw className="size-3.5" />,
-  "canvas-hidden": <Eye className="size-3.5" />,
+  new: <SFFolderFillBadgePlus size={16} className="text-[var(--folder-tint)]" />,
+  "canvas-select-all": <LassoSelect className="size-3.5" />,
+  "canvas-terminal": <Terminal className="size-3.5" />,
+  "canvas-copy-path": <Link2 className="size-3.5" />,
   "canvas-reveal": <MonitorUp className="size-3.5" />,
+  "canvas-info": <Info className="size-3.5" />,
+  "canvas-compress": <FolderPlus className="size-3.5" />,
+  "canvas-rename-batch": <Pencil className="size-3.5" />,
+  // Quick-row icons.
+  "quick-edit": <Pencil className="size-4" />,
+  "quick-copy": <Copy className="size-4" />,
+  "quick-cut": <Scissors className="size-4" />,
+  "quick-delete": <Trash2 className="size-4" />,
+  "quick-paste": <ClipboardPaste className="size-4" />,
+  "quick-undo": <Undo2 className="size-4" />,
+  "quick-refresh": <RefreshCw className="size-4" />,
+  "quick-hidden": <Eye className="size-4" />,
 };
 
 type Mode = "folder" | "file" | "canvas";
@@ -109,7 +118,6 @@ export function SettingsContextMenu() {
 
   const nativeShell = isNativeShellAvailable();
   const [mode, setMode] = useState<Mode>("folder");
-  const showHidden = useExplorer((state) => state.showHidden);
   const [verbs, setVerbs] = useState<{ folder: ShellVerb[]; file: ShellVerb[] }>({
     folder: [],
     file: [],
@@ -188,6 +196,28 @@ export function SettingsContextMenu() {
     [mode],
   );
 
+  /** The four icon shortcuts above the list, configured separately. */
+  const quickItems = useMemo(
+    () =>
+      QUICK_MENU_ITEMS.filter((item) =>
+        mode === "canvas" ? item.scope === "canvas" : item.scope === "entry",
+      ),
+    [mode],
+  );
+
+  const previewQuickActions = useMemo<QuickAction[]>(() => {
+    const actions = quickItems
+      .filter((item) => !prefs.hidden.includes(item.id))
+      .map((item) => ({
+        id: item.id,
+        label: item.label,
+        icon: MENU_ICONS[item.id],
+        danger: item.id === "quick-delete",
+        onSelect: () => undefined,
+      }));
+    return actions;
+  }, [quickItems, prefs.hidden]);
+
   const previewItems = useMemo<MenuItem[]>(() => {
     const items: MenuItem[] = [];
 
@@ -197,14 +227,17 @@ export function SettingsContextMenu() {
     };
 
     if (mode === "canvas") {
-      push("new-folder", "新建文件夹");
-      push("canvas-paste", "粘贴");
-      push("canvas-undo", "撤销");
+      push("new", "新建");
       items.push(separator("sep-canvas-1"));
-      push("canvas-refresh", "刷新");
-      push("canvas-hidden", "显示隐藏文件", { checked: showHidden });
+      push("canvas-select-all", "全选");
       items.push(separator("sep-canvas-2"));
+      push("canvas-compress", "压缩所选为 ZIP");
+      push("canvas-rename-batch", "批量重命名…");
+      push("canvas-terminal", "在此处打开终端");
+      push("canvas-copy-path", "复制当前路径");
+      items.push(separator("sep-canvas-3"));
       push("canvas-reveal", "在资源管理器中打开");
+      push("canvas-info", "显示简介");
       return tidy(items);
     }
 
@@ -212,17 +245,14 @@ export function SettingsContextMenu() {
 
     push("open", "打开");
     push("show-info", "显示简介");
+    if (mode === "file") push("file-locks", "查看占用进程");
     if (nativeShell) push("properties", "属性…");
     items.push(separator("sep-0"));
-    push("copy", "复制");
-    push("cut", "剪切");
     if (isFolder) push("paste-into", "粘贴到此文件夹");
     push("copy-path", "复制路径");
-    push("rename", "重命名");
     items.push(separator("sep-1"));
     push("reveal", "在资源管理器中显示");
     items.push(separator("sep-2"));
-    push("trash", "移到废纸篓", { danger: true });
     push("delete", "永久删除", { danger: true });
     if (nativeShell && prefs.showNativeMenu) {
       items.push(separator("sep-3"));
@@ -272,7 +302,7 @@ export function SettingsContextMenu() {
     }
 
     return tidy(items);
-  }, [mode, nativeShell, prefs, verbs, showHidden]);
+  }, [mode, nativeShell, prefs, verbs]);
 
   return (
     <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -314,6 +344,31 @@ export function SettingsContextMenu() {
             空白处菜单只有应用自己的命令，没有系统扩展项；系统菜单跟着选中的文件/文件夹走。
           </p>
         )}
+
+        <SettingsSection
+          title={`快捷操作 · ${MODE_LABEL[mode]}（${quickItems.length}）`}
+        >
+          <div className="grid grid-cols-1 gap-x-8 sm:grid-cols-2">
+            {quickItems.map((item) => {
+              const visible = !prefs.hidden.includes(item.id);
+              return (
+                <label
+                  key={item.id}
+                  className="flex min-h-[40px] items-center justify-between gap-3 border-b border-mac-line px-3.5 py-1 text-[12.5px]"
+                >
+                  <span className={visible ? "text-mac-text" : "text-mac-muted/70"}>
+                    {item.label}
+                  </span>
+                  <SettingsSwitch
+                    label={item.label}
+                    selected={visible}
+                    onChange={() => toggleContextMenuItem(item.id)}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </SettingsSection>
 
         <SettingsSection
           title={`应用菜单项 · ${MODE_LABEL[mode]}（${applicableItems.length}）`}
@@ -422,7 +477,9 @@ export function SettingsContextMenu() {
                 : sample?.name ?? (mode === "folder" ? "示例文件夹" : "示例文件")}
             </span>
             <span className="ml-auto shrink-0 tabular-nums">
-              {previewItems.length} 项
+              {previewItems.filter((item) => !item.separator).length +
+                previewQuickActions.length}{" "}
+              项
             </span>
           </div>
           {previewItems.length === 0 ? (
@@ -430,7 +487,11 @@ export function SettingsContextMenu() {
               当前设置下没有任何菜单项
             </div>
           ) : (
-            <MenuPreview items={previewItems} label="右键菜单预览" />
+            <MenuPreview
+              items={previewItems}
+              quickActions={previewQuickActions}
+              label="右键菜单预览"
+            />
           )}
           <p className="mt-2 text-[11px] leading-5 text-mac-muted/70">
             只是预览，点击不会执行。切换上方按钮后，左侧可配置项与这份预览会一起换成该模式的菜单。

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import { ClipboardPaste, Copy, Eye, FolderOpen, FolderPlus, Info, Link2, LockKeyhole, MonitorUp, MoreHorizontal, PackageOpen, Pencil, RefreshCw, Scissors, Settings2, Trash2, Undo2 } from "lucide-react";
-import { SFFolderBadgePlus, SFPlus } from "sf-symbols-lib/dualtone";
+import { ClipboardPaste, Copy, Eye, FolderOpen, FolderPlus, Info, Link2, LockKeyhole, MonitorUp, MoreHorizontal, PackageOpen, Pencil, RefreshCw, Scissors, LassoSelect, Settings2, ShieldCheck, SquareTerminal, Terminal, Trash2, Undo2 } from "lucide-react";
+import { SFFolderFillBadgePlus, SFPlus } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../store/explorer";
 import {
   isNativeShellAvailable,
@@ -15,9 +15,10 @@ import {
 } from "../lib/contextMenuPrefs";
 import type { ShellVerb } from "../lib/shell";
 import { basename } from "../lib/format";
+import { powershellShell, readPowershellVersion } from "../lib/terminal";
 import { FormatIcon } from "../lib/fileIcons";
 import { NEW_FILE_TYPES } from "../lib/newFileTypes";
-import { PopupMenu, type MenuItem } from "./PopupMenu";
+import { PopupMenu, type MenuItem, type QuickAction } from "./PopupMenu";
 
 export function ContextMenuLayer() {
   const menu = useExplorer((state) => state.contextMenu);
@@ -25,7 +26,6 @@ export function ContextMenuLayer() {
   const selected = useExplorer((state) => state.selected);
   const path = useExplorer((state) => state.path);
   const clipboard = useExplorer((state) => state.clipboard);
-  const showHidden = useExplorer((state) => state.showHidden);
   const undoStack = useExplorer((state) => state.undoStack);
 
   const openEntry = useExplorer((state) => state.openEntry);
@@ -42,11 +42,15 @@ export function ContextMenuLayer() {
   const undo = useExplorer((state) => state.undo);
   const extractArchiveAction = useExplorer((state) => state.extractArchive);
   const compressSelection = useExplorer((state) => state.compressSelection);
+  const selectAll = useExplorer((state) => state.selectAll);
+  const openTerminal = useExplorer((state) => state.openTerminal);
   const selectOnly = useExplorer((state) => state.selectOnly);
-  const setPreviewOpen = useExplorer((state) => state.setPreviewOpen);
+  const setQuickLookOpen = useExplorer((state) => state.setQuickLookOpen);
   const contextMenuPrefs = useExplorer((state) => state.contextMenuPrefs);
   const shellVerbs = useExplorer((state) => state.shellVerbs);
   const runShellVerb = useExplorer((state) => state.runShellVerb);
+
+  const pwshVersion = readPowershellVersion();
 
   const items = useMemo<MenuItem[]>(() => {
     if (!menu) return [];
@@ -76,7 +80,12 @@ export function ContextMenuLayer() {
             {
               id: "new-folder",
               label: "新建文件夹",
-              icon: <SFFolderBadgePlus size={14} />,
+              icon: (
+                <SFFolderFillBadgePlus
+                  size={16}
+                  className="text-[var(--folder-tint)]"
+                />
+              ),
               shortcut: "Ctrl+Shift+N",
               onSelect: () => openDialog({ kind: "new-folder" }),
             },
@@ -99,37 +108,17 @@ export function ContextMenuLayer() {
           ],
         },
         {
-          id: "canvas-paste",
-          label: "粘贴",
-          icon: <ClipboardPaste className="size-3.5" />,
-          shortcut: "Ctrl+V",
-          disabled: inArchive || !clipboard || clipboard.paths.length === 0,
-          onSelect: () => void paste(),
+          id: "canvas-sep",
+          separator: true,
         },
         {
-          id: "canvas-undo",
-          label: "撤销",
-          icon: <Undo2 className="size-3.5" />,
-          shortcut: "Ctrl+Z",
-          disabled: undoStack.length === 0,
-          onSelect: () => void undo(),
+          id: "canvas-select-all",
+          label: "全选",
+          icon: <LassoSelect className="size-3.5" />,
+          shortcut: "Ctrl+A",
+          onSelect: selectAll,
         },
-        { id: "sep-1", separator: true },
-        {
-          id: "canvas-refresh",
-          label: "刷新",
-          icon: <RefreshCw className="size-3.5" />,
-          shortcut: "Ctrl+R",
-          onSelect: reload,
-        },
-        {
-          id: "canvas-hidden",
-          label: "显示隐藏文件",
-          icon: <Eye className="size-3.5" />,
-          checked: showHidden,
-          onSelect: toggleHidden,
-        },
-        { id: "sep-2", separator: true },
+        { id: "canvas-sep-2", separator: true },
         ...(selected.length > 0 && !isArchivePath(path)
           ? [
               {
@@ -153,6 +142,40 @@ export function ContextMenuLayer() {
               } as MenuItem,
             ]
           : []),
+        {
+          id: "canvas-terminal",
+          label: "在此处打开终端",
+          icon: <Terminal className="size-3.5" />,
+          disabled: !path,
+          children: [
+            {
+              id: "canvas-terminal-powershell",
+              label: `PowerShell ${pwshVersion}`,
+              icon: <Terminal className="size-3.5" />,
+              onSelect: () => void openTerminal(powershellShell()),
+            },
+            {
+              id: "canvas-terminal-cmd",
+              label: "命令提示符",
+              icon: <SquareTerminal className="size-3.5" />,
+              onSelect: () => void openTerminal("cmd"),
+            },
+            {
+              id: "canvas-terminal-cmd-admin",
+              label: "命令提示符（管理员）",
+              icon: <ShieldCheck className="size-3.5" />,
+              onSelect: () => void openTerminal("cmd-admin"),
+            },
+          ],
+        },
+        {
+          id: "canvas-copy-path",
+          label: "复制当前路径",
+          icon: <Link2 className="size-3.5" />,
+          disabled: !path,
+          onSelect: () => copyPath([path]),
+        },
+        { id: "canvas-sep-3", separator: true },
         {
           id: "canvas-reveal",
           label: "在资源管理器中打开",
@@ -179,20 +202,6 @@ export function ContextMenuLayer() {
     if (targets.length > 1) {
       return [
         {
-          id: "copy",
-          label: `复制 ${targets.length} 个项目`,
-          icon: <Copy className="size-3.5" />,
-          shortcut: "Ctrl+C",
-          onSelect: () => copySelection("copy"),
-        },
-        {
-          id: "cut",
-          label: `剪切 ${targets.length} 个项目`,
-          icon: <Scissors className="size-3.5" />,
-          shortcut: "Ctrl+X",
-          onSelect: () => copySelection("cut"),
-        },
-        {
           id: "copy-path",
           label: "复制路径",
           icon: <Link2 className="size-3.5" />,
@@ -215,15 +224,6 @@ export function ContextMenuLayer() {
               } as MenuItem,
             ]
           : []),
-        { id: "sep-1", separator: true },
-        {
-          id: "trash",
-          label: `将 ${targets.length} 个项目移到废纸篓`,
-          icon: <Trash2 className="size-3.5" />,
-          shortcut: "Delete",
-          danger: true,
-          onSelect: () => void removePaths(targets),
-        },
       ];
     }
 
@@ -275,6 +275,16 @@ export function ContextMenuLayer() {
         onSelect: () => void openEntry(entry),
       },
       {
+        id: "quick-look",
+        label: "快速预览",
+        icon: <Eye className="size-3.5" />,
+        shortcut: "空格",
+        onSelect: () => {
+          selectOnly(entry.path);
+          setQuickLookOpen(true);
+        },
+      },
+      {
         id: "show-info",
         label: "显示简介",
         icon: <Info className="size-3.5" />,
@@ -307,20 +317,6 @@ export function ContextMenuLayer() {
         : []),
       { id: "sep-0", separator: true },
       {
-        id: "copy",
-        label: "复制",
-        icon: <Copy className="size-3.5" />,
-        shortcut: "Ctrl+C",
-        onSelect: () => copySelection("copy"),
-      },
-      {
-        id: "cut",
-        label: "剪切",
-        icon: <Scissors className="size-3.5" />,
-        shortcut: "Ctrl+X",
-        onSelect: () => copySelection("cut"),
-      },
-      {
         id: "copy-path",
         label: "复制路径",
         icon: <Link2 className="size-3.5" />,
@@ -341,27 +337,6 @@ export function ContextMenuLayer() {
             } as MenuItem,
           ]
         : []),
-      // Right-clicking inside a multi-selection renames the whole selection.
-      ...(selected.length > 1 && selected.includes(entry.path)
-        ? [
-            {
-              id: "rename-batch",
-              label: `批量重命名 ${selected.length} 项…`,
-              icon: <Pencil className="size-3.5" />,
-              shortcut: "F2",
-              disabled: selected.some((item) => isArchivePath(item)),
-              onSelect: () => openDialog({ kind: "batch-rename", paths: [...selected] }),
-            } as MenuItem,
-          ]
-        : [
-            {
-              id: "rename",
-              label: "重命名",
-              icon: <Pencil className="size-3.5" />,
-              shortcut: "F2",
-              onSelect: () => beginRename(entry.path),
-            } as MenuItem,
-          ]),
       { id: "sep-2", separator: true },
       {
         id: "reveal",
@@ -370,14 +345,6 @@ export function ContextMenuLayer() {
         onSelect: () => void reveal(entry.path),
       },
       { id: "sep-3", separator: true },
-      {
-        id: "trash",
-        label: "移到废纸篓",
-        icon: <Trash2 className="size-3.5" />,
-        shortcut: "Delete",
-        danger: true,
-        onSelect: () => void removePaths(targets),
-      },
       {
         id: "delete",
         label: "永久删除",
@@ -410,7 +377,6 @@ export function ContextMenuLayer() {
     selected,
     path,
     clipboard,
-    showHidden,
     undoStack,
     openDialog,
     openEntry,
@@ -423,8 +389,8 @@ export function ContextMenuLayer() {
     toggleHidden,
     notify,
     undo,
-    selectOnly,
-    setPreviewOpen,
+    selectAll,
+    openTerminal,
     startTransfer,
   ]);
 
@@ -513,12 +479,90 @@ export function ContextMenuLayer() {
         ]
       : cleaned;
 
+  const inArchive = isArchivePath(path);
+  const allQuickActions: QuickAction[] = menu.entry
+    ? (() => {
+        const entry = menu.entry!;
+        const targets =
+          selected.includes(entry.path) && selected.length > 1
+            ? [...selected]
+            : [entry.path];
+        const multiple = targets.length > 1;
+        return [
+          {
+            id: "quick-edit",
+            label: "重命名",
+            icon: <Pencil className="size-4" />,
+            disabled: targets.some((item) => isArchivePath(item)),
+            onSelect: () => {
+              if (multiple) openDialog({ kind: "batch-rename", paths: targets });
+              else beginRename(entry.path);
+            },
+          },
+          {
+            id: "quick-copy",
+            label: "复制",
+            icon: <Copy className="size-4" />,
+            disabled: inArchive,
+            onSelect: () => copySelection("copy"),
+          },
+          {
+            id: "quick-cut",
+            label: "剪切",
+            icon: <Scissors className="size-4" />,
+            disabled: inArchive,
+            onSelect: () => copySelection("cut"),
+          },
+          {
+            id: "quick-delete",
+            label: "删除",
+            icon: <Trash2 className="size-4" />,
+            danger: true,
+            disabled: inArchive || targets.some((item) => isArchivePath(item)),
+            onSelect: () => void removePaths(targets),
+          },
+        ];
+      })()
+    : [
+        {
+          id: "quick-paste",
+          label: "粘贴",
+          icon: <ClipboardPaste className="size-4" />,
+          disabled: inArchive || !clipboard || clipboard.paths.length === 0,
+          onSelect: () => void paste(),
+        },
+        {
+          id: "quick-undo",
+          label: "撤销",
+          icon: <Undo2 className="size-4" />,
+          disabled: undoStack.length === 0,
+          onSelect: () => void undo(),
+        },
+        {
+          id: "quick-refresh",
+          label: "刷新",
+          icon: <RefreshCw className="size-4" />,
+          onSelect: reload,
+        },
+        {
+          id: "quick-hidden",
+          label: "隐藏项",
+          icon: <Eye className="size-4" />,
+          onSelect: toggleHidden,
+        },
+      ];
+
+  const quickActions = allQuickActions.filter(
+    (action) => !contextMenuPrefs.hidden.includes(action.id),
+  );
+
   return (
     <PopupMenu
       x={menu.x}
       y={menu.y}
       items={finalItems}
-      minWidth={230}
+      quickActions={quickActions}
+      minWidth={menu.entry ? 230 : 196}
       onClose={() => setContextMenu(null)}
     />
   );

@@ -288,17 +288,17 @@ const extVisuals: Record<string, FileVisual> = {
   aiff: media(SFMusicNote, "#e0447f"),
 
   // Archives
-  zip: media(SFArchiveboxFill, "#c9942f"),
-  rar: media(SFArchiveboxFill, "#c9942f"),
-  "7z": media(SFArchiveboxFill, "#c9942f"),
-  tar: media(SFArchiveboxFill, "#c9942f"),
-  gz: media(SFArchiveboxFill, "#c9942f"),
-  bz2: media(SFArchiveboxFill, "#c9942f"),
-  xz: media(SFArchiveboxFill, "#c9942f"),
-  zst: media(SFArchiveboxFill, "#c9942f"),
-  cab: media(SFArchiveboxFill, "#c9942f"),
-  deb: media(SFArchiveboxFill, "#c9942f"),
-  rpm: media(SFArchiveboxFill, "#c9942f"),
+  zip: glyph(SFArchiveboxFill, "#c9942f"),
+  rar: glyph(SFArchiveboxFill, "#c9942f"),
+  "7z": glyph(SFArchiveboxFill, "#c9942f"),
+  tar: glyph(SFArchiveboxFill, "#c9942f"),
+  gz: glyph(SFArchiveboxFill, "#c9942f"),
+  bz2: glyph(SFArchiveboxFill, "#c9942f"),
+  xz: glyph(SFArchiveboxFill, "#c9942f"),
+  zst: glyph(SFArchiveboxFill, "#c9942f"),
+  cab: glyph(SFArchiveboxFill, "#c9942f"),
+  deb: glyph(SFArchiveboxFill, "#c9942f"),
+  rpm: glyph(SFArchiveboxFill, "#c9942f"),
 
   // Executables, shortcuts, disk images
   exe: media(SFAppFill, "#2f7bff"),
@@ -504,15 +504,15 @@ const moreExtVisuals: Record<string, FileVisual> = {
   cda: media(SFMusicNote, "#e0447f"),
 
   // Archives and disk images
-  zipx: media(SFArchiveboxFill, "#c9942f"),
-  lz: media(SFArchiveboxFill, "#c9942f"),
-  lz4: media(SFArchiveboxFill, "#c9942f"),
-  lzma: media(SFArchiveboxFill, "#c9942f"),
-  arj: media(SFArchiveboxFill, "#c9942f"),
-  zpaq: media(SFArchiveboxFill, "#c9942f"),
-  xar: media(SFArchiveboxFill, "#c9942f"),
-  pkg: media(SFArchiveboxFill, "#c9942f"),
-  xapk: media(SFArchiveboxFill, "#c9942f"),
+  zipx: glyph(SFArchiveboxFill, "#c9942f"),
+  lz: glyph(SFArchiveboxFill, "#c9942f"),
+  lz4: glyph(SFArchiveboxFill, "#c9942f"),
+  lzma: glyph(SFArchiveboxFill, "#c9942f"),
+  arj: glyph(SFArchiveboxFill, "#c9942f"),
+  zpaq: glyph(SFArchiveboxFill, "#c9942f"),
+  xar: glyph(SFArchiveboxFill, "#c9942f"),
+  pkg: glyph(SFArchiveboxFill, "#c9942f"),
+  xapk: glyph(SFArchiveboxFill, "#c9942f"),
   apks: media(SFArchiveboxFill, "#2e9d4f"),
   vmdk: media(SFExternaldriveFill, "#6f7278"),
   vdi: media(SFExternaldriveFill, "#6f7278"),
@@ -1130,6 +1130,8 @@ function GlyphIcon({
   );
 }
 
+const FORCE_GENERATED_ICON = new Set(["7z"]);
+
 /**
  * Shell icons arrive after navigation, so the generated icon crossfades out
  * instead of being swapped in one frame. Cached data URLs are complete on
@@ -1232,7 +1234,7 @@ export function FileIcon({
       <PageIcon visual={visual} size={size} className={className} />
     );
 
-  if (shellIcon) {
+  if (shellIcon && !FORCE_GENERATED_ICON.has(entry.ext)) {
     return <ShellIcon src={shellIcon} size={size} fallback={base} />;
   }
 

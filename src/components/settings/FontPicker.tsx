@@ -34,7 +34,6 @@ function loadFonts(): Promise<string[]> {
 
 const PANEL_WIDTH = 300;
 const PANEL_MAX_HEIGHT = 380;
-const MAX_ROWS = 160;
 
 export function FontPicker({
   family,
@@ -128,10 +127,8 @@ export function FontPicker({
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const list = needle
-      ? fonts.filter((name) => name.toLowerCase().includes(needle))
-      : fonts;
-    return list.slice(0, MAX_ROWS);
+    if (!needle) return fonts;
+    return fonts.filter((name) => name.toLowerCase().includes(needle));
   }, [fonts, query]);
 
   const choose = (name: string) => {
@@ -203,22 +200,29 @@ export function FontPicker({
                       aria-selected={selected}
                       onClick={() => choose(name)}
                       className={clsx(
-                        "flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[13px] transition-colors",
+                        "flex w-full flex-col gap-0.5 rounded-[5px] px-2 py-1.5 text-left transition-colors",
                         selected
                           ? "bg-mac-blue/15 text-mac-text"
                           : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.08]",
                       )}
                     >
+                      <span className="flex w-full min-w-0 items-center gap-2">
+                        <span
+                          className="min-w-0 flex-1 truncate text-[13px]"
+                          style={{ fontFamily: `"${name}", sans-serif` }}
+                        >
+                          {name}
+                        </span>
+                        {selected && <Check className="size-3.5 shrink-0" />}
+                      </span>
+                      {/* The sample renders in the candidate font so the list
+                          previews the actual Chinese glyphs, not the UI font. */}
                       <span
-                        className="min-w-0 flex-1 truncate"
+                        className="min-w-0 truncate text-[11px] text-mac-muted"
                         style={{ fontFamily: `"${name}", sans-serif` }}
                       >
-                        {name}
+                        中文字体示例 Aa Bb 123
                       </span>
-                      <span className="shrink-0 text-[11px] opacity-50">
-                        中文示例
-                      </span>
-                      {selected && <Check className="size-3.5 shrink-0" />}
                     </button>
                   );
                 })
@@ -226,8 +230,12 @@ export function FontPicker({
             </div>
 
             <div className="flex items-center justify-between border-t border-mac-line px-2.5 py-1.5 text-[11px] text-mac-muted">
-              <span>共 {fonts.length} 款</span>
-              {filtered.length < fonts.length && (
+              <span>
+                {query.trim()
+                  ? `${filtered.length} / 共 ${fonts.length} 款`
+                  : `共 ${fonts.length} 款`}
+              </span>
+              {query.trim() && filtered.length < fonts.length && (
                 <span>继续输入以缩小范围</span>
               )}
             </div>
