@@ -686,8 +686,10 @@
 
 .lp-release {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 4px 7px;
+  max-width: 100%;
   margin-top: 16px;
   font-family: var(--mono);
   font-size: 11.5px;
@@ -759,6 +761,14 @@
 }
 
 @media (max-width: 640px) {
+  .lp-release {
+    gap: 6px 10px;
+  }
+
+  .lp-release__sep {
+    display: none;
+  }
+
   .lp-bench__row {
     grid-template-columns: 62px minmax(0, 1fr) 62px;
     gap: 10px;
