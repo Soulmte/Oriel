@@ -5,7 +5,14 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "update.json"
       - ".github/workflows/pages.yml"
+  # The release job pushes update.json with GITHUB_TOKEN, which does not
+  # trigger other workflows; deploy once the release (and its Gitee mirror)
+  # has finished so the download buttons get the new manifest.
+  workflow_run:
+    workflows: ["release"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -19,12 +26,20 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # workflow_run can carry the tag's SHA; always deploy main's manifest.
+          ref: main
+
+      # The landing page reads the same manifest the in-app updater uses.
+      - name: Include the release manifest
+        run: cp update.json site/update.json
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
