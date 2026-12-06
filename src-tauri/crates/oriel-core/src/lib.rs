@@ -6,10 +6,12 @@
 //! HTTP routes, and the Tauri shell only starts that service.
 
 pub mod acl;
+pub mod actions;
 pub mod apps;
 pub mod clipboard;
 pub mod cleanup;
 pub mod drives;
+pub mod duplicates;
 pub mod entry;
 pub mod error;
 pub mod fonts;
@@ -23,6 +25,7 @@ pub mod ports;
 pub mod processes;
 pub mod recycle;
 pub mod search;
+pub mod search_index;
 pub mod special;
 pub mod system;
 pub mod thumbs;

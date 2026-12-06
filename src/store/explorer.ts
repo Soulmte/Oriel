@@ -31,10 +31,24 @@ import {
 } from "../lib/contextMenuPrefs";
 import type { ContextMenuPrefs } from "../lib/contextMenuPrefs";
 import { readCachedIcons, pruneCachedIcons, writeCachedIcons } from "../lib/iconCache";
+import {
+  imageMimeForPath,
+  isImageBedConfigured,
+  isImagePath,
+  readImageBedConfig,
+  readImageBedHistory,
+  writeImageBedHistory,
+} from "../lib/imageBed";
+import type { ImageBedRecord } from "../lib/imageBed";
 import type { CachedShellIcon } from "../lib/iconCache";
 import { powershellShell } from "../lib/terminal";
 import type { TerminalShell } from "../lib/terminal";
 import { restartService, takeStartupPaths } from "../lib/system";
+import {
+  isSecondaryWindow,
+  secondaryStartPath,
+  secondaryStartSelect,
+} from "../lib/window";
 import { paneBridge } from "../lib/paneBridge";
 import {
   basename,
@@ -64,6 +78,22 @@ import {
   EMPTY_SEARCH_FILTERS,
 } from "../lib/searchFilters";
 import type { SearchFilters } from "../lib/searchFilters";
+import {
+  copyTagPairs,
+  DEFAULT_TAG_DEFINITIONS,
+  isTagId,
+  matchesTagFilter,
+  remapTagAssignments,
+  remapTagPairs,
+  removeTagPaths,
+  sortTagIds,
+  tagKey,
+} from "../lib/tags";
+import type {
+  TagAssignments,
+  TagDefinition,
+  TagId,
+} from "../lib/tags";
 
 export type MoveDirection =
   | "up"
@@ -94,6 +124,38 @@ export type DialogState =
   | { kind: "confirm-purge"; ids: string[]; all: boolean }
   | { kind: "confirm-close-tab"; tabId: string; message: string }
   | { kind: "properties"; paths: string[] }
+  | {
+      kind: "compress";
+      paths: string[];
+      target: string;
+      defaultName: string;
+    }
+  | {
+      kind: "imagebed-progress";
+      provider: "github" | "gitee";
+      total: number;
+      completed: number;
+      failed: number;
+      current: string;
+    }
+  | {
+      kind: "imagebed-result";
+      provider: "github" | "gitee";
+      items: Array<{ name: string; url: string }>;
+      errors: string[];
+      copied: boolean;
+    }
+  | {
+      kind: "archive-password";
+      action: "add";
+      archive: string;
+      paths: string[];
+    }
+  | {
+      kind: "archive-password";
+      action: "delete";
+      paths: string[];
+    }
   | { kind: "locks"; path: string }
   | { kind: "permissions"; path: string }
   | {
@@ -140,10 +202,38 @@ export interface ContextMenuState {
   entry?: EntryDto;
 }
 
-export type Route = "files" | "home" | "settings" | "recycle" | "processes" | "ports" | "cleanup" | "uninstaller";
+export type Route =
+  | "files"
+  | "home"
+  | "settings"
+  | "recycle"
+  | "processes"
+  | "ports"
+  | "cleanup"
+  | "uninstaller"
+  | "duplicates"
+  | "imagebed";
 export type StartLocation = "last" | "home" | "start";
+/** How a folder opened by another app is brought into Oriel. */
+export type ExternalOpenMode = "tab" | "window";
 /** Optional list columns; the name column is always shown. */
 export type ListColumnKey = "date" | "ago" | "size" | "kind";
+
+/** A folder pinned by the user to the sidebar. */
+export interface SidebarFavorite {
+  id: string;
+  path: string;
+  /** Display name; the folder name is used when this is empty. */
+  name: string;
+}
+
+export type SidebarSectionKey =
+  | "pinned"
+  | "favorites"
+  | "locations"
+  | "tags"
+  | "tools";
+export type SidebarSections = Record<SidebarSectionKey, boolean>;
 
 interface ClipboardState {
   mode: "copy" | "cut";
@@ -181,7 +271,7 @@ interface ExplorerState {
   /** Open file-browser tabs; the first one is created by the first navigation. */
   tabs: TabState[];
   activeTabId: string;
-  openTab: (path?: string) => void;
+  openTab: (path?: string) => Promise<void>;
   closeTab: (id: string, force?: boolean) => void;
   /** Closes several tabs; the active one is closed last so the switch happens once. */
   closeTabs: (ids: string[]) => void;
@@ -230,8 +320,26 @@ interface ExplorerState {
   forgetFolderViews: () => void;
   /** Extract an archive entry / archive into a real folder next to it. */
   extractArchive: (target: string, mode: "here" | "folder") => Promise<void>;
-  /** Compress the current selection into a zip next to it. */
+  /** Opens the archive-format dialog for the current selection. */
   compressSelection: () => Promise<void>;
+  createArchive: (
+    paths: string[],
+    target: string,
+    name: string,
+    options: {
+      format: "zip" | "7z" | "tar" | "rar";
+      password: string;
+      encryptNames: boolean;
+    },
+  ) => Promise<boolean>;
+  /** Remove entries addressed by virtual archive:// paths. */
+  deleteArchiveEntries: (paths: string[]) => Promise<void>;
+  /** Add real filesystem paths to the archive currently being browsed. */
+  addToArchive: (target: string, sources: string[]) => Promise<void>;
+  /** Retries the pending encrypted-archive add/delete with a password. */
+  submitArchivePassword: (password: string) => Promise<string | null>;
+  /** Uploads image files to the configured GitHub/Gitee image host. */
+  publishToImageBed: (paths: string[]) => Promise<void>;
   /** Download a release asset and track it in the operations center. */
   downloadUpdate: (
     urls: string[],
@@ -241,9 +349,28 @@ interface ExplorerState {
   ) => Promise<string | null>;
   showHidden: boolean;
   startLocation: StartLocation;
+  /** 从外部打开文件夹时：新建标签页或新建窗口。 */
+  externalOpenMode: ExternalOpenMode;
+  setExternalOpenMode: (value: ExternalOpenMode) => void;
   /** Show the 收藏 group in the sidebar. */
   sidebarFavorites: boolean;
   setSidebarFavorites: (value: boolean) => void;
+  /** User-pinned folders shown in the sidebar's 我的收藏 group. */
+  favoriteFolders: SidebarFavorite[];
+  addFavorite: (path: string, name?: string) => void;
+  removeFavorite: (id: string) => void;
+  moveFavorite: (id: string, toIndex: number) => void;
+  /** Visibility of the system groups (常用位置 / 位置 / 工具). */
+  sidebarSections: SidebarSections;
+  setSidebarSection: (key: SidebarSectionKey, visible: boolean) => void;
+  /** System special folders hidden from the sidebar, by backend id. */
+  hiddenSpecialFolders: string[];
+  setSpecialFolderVisible: (id: string, visible: boolean) => void;
+  /** Restore the curated first-run selection (not all special folders). */
+  resetSpecialFolders: () => void;
+  /** Keep folders above files regardless of the sort column. */
+  foldersFirst: boolean;
+  setFoldersFirst: (value: boolean) => void;
   /** A single click opens an entry instead of only selecting it. */
   singleClickOpen: boolean;
   setSingleClickOpen: (value: boolean) => void;
@@ -259,6 +386,34 @@ interface ExplorerState {
   /** Real thumbnails in the grid; off falls back to file-type icons. */
   showThumbnails: boolean;
   setShowThumbnails: (value: boolean) => void;
+  /** User-visible tag library (name + colour). */
+  tagDefinitions: TagDefinition[];
+  /** Local tags keyed by normalized absolute path. */
+  tagAssignments: TagAssignments;
+  /** Sidebar tag filter; multiple tags are intersected. */
+  tagFilter: TagId[];
+  /** Global matches for the active tag filter (all locations, not just here). */
+  tagResults: EntryDto[] | null;
+  tagLoading: boolean;
+  /** Rebuilds `tagResults` by resolving every tagged path on disk. */
+  loadTagResults: () => Promise<void>;
+  setEntryTags: (paths: string[], tags: TagId[]) => void;
+  addTagDefinition: (name: string, color: string) => string;
+  updateTagDefinition: (
+    id: string,
+    patch: Partial<Pick<TagDefinition, "name" | "color">>,
+  ) => void;
+  deleteTagDefinition: (id: string) => void;
+  toggleTagFilter: (tag: TagId) => void;
+  clearTagFilter: () => void;
+  clearAllTags: () => void;
+  /** Settings → Tags import: definitions are optional for v1 files. */
+  replaceTagData: (
+    definitions: TagDefinition[] | undefined,
+    assignments: TagAssignments,
+  ) => void;
+  /** Used by the legacy paths; kept for import compatibility. */
+  replaceTagAssignments: (assignments: TagAssignments) => void;
   /** Which optional list columns are visible. */
   listColumns: ListColumnKey[];
   setListColumns: (value: ListColumnKey[]) => void;
@@ -411,6 +566,10 @@ interface ExplorerState {
   closeCleanup: () => void;
   openUninstaller: () => void;
   closeUninstaller: () => void;
+  openDuplicates: () => void;
+  closeDuplicates: () => void;
+  openImageBed: () => void;
+  closeImageBed: () => void;
 
   selectOnly: (path: string) => void;
   /** Selects a path handed over by the shell, tolerating casing differences. */
@@ -425,6 +584,11 @@ interface ExplorerState {
 
   openEntry: (entry: EntryDto) => Promise<void>;
   reveal: (target: string) => Promise<void>;
+  createShortcut: (path: string) => Promise<void>;
+  setReadonly: (paths: string[], readonly: boolean) => Promise<void>;
+  openWith: (path: string, handler?: string) => Promise<void>;
+  share: (path: string) => Promise<void>;
+  sendTo: (target: string, paths: string[]) => Promise<void>;
 
   setQuery: (query: string) => void;
   /** Stops the running walk and keeps the matches found so far. */
@@ -521,6 +685,9 @@ const LAST_PATH_KEY = "oriel:last-path";
 /** Tab paths only: history and selection are rebuilt when the session starts. */
 export const TABS_KEY = "oriel:tabs";
 const RECENT_KEY = "oriel:recent-folders";
+const FAVORITES_KEY = "oriel:sidebar-favorite-folders";
+const TAGS_KEY = "oriel:tag-assignments";
+const TAG_DEFS_KEY = "oriel:tag-definitions";
 
 function readRecentFolders(): string[] {
   try {
@@ -628,6 +795,7 @@ const PREF = {
   sortDir: "oriel:pref-sort-dir",
   showHidden: "oriel:pref-show-hidden",
   startLocation: "oriel:pref-start-location",
+  externalOpenMode: "oriel:pref-external-open",
   restoreTabs: "oriel:pref-restore-tabs",
   sidebarFavorites: "oriel:pref-sidebar-favorites",
   singleClickOpen: "oriel:pref-single-click-open",
@@ -642,6 +810,9 @@ const PREF = {
   searchScopeMigrated: "oriel:pref-search-scope-v2",
   group: "oriel:pref-group",
   layout: "oriel:pref-layout",
+  foldersFirst: "oriel:pref-folders-first",
+  sidebarSections: "oriel:pref-sidebar-sections",
+  hiddenSpecials: "oriel:pref-hidden-specials",
 } as const;
 
 function readString<T extends string>(
@@ -682,6 +853,202 @@ function readListColumns(): ListColumnKey[] {
     return kept.length > 0 ? kept : [...LIST_COLUMNS];
   } catch {
     return [...LIST_COLUMNS];
+  }
+}
+
+const DEFAULT_SIDEBAR_SECTIONS: SidebarSections = {
+  pinned: true,
+  favorites: true,
+  locations: true,
+  tags: true,
+  tools: true,
+};
+
+/**
+ * First-run sidebar recommendation. The sidebar should stay scannable, so only
+ * the everyday folders are visible; the rest can be enabled in Settings.
+ */
+export const RECOMMENDED_HIDDEN_SPECIALS = [
+  "music",
+  "videos",
+  "applications",
+  "tmp",
+];
+
+let favoriteSeq = 0;
+function newFavoriteId(): string {
+  favoriteSeq += 1;
+  return `fav-${Date.now().toString(36)}-${favoriteSeq}`;
+}
+
+let tagDefSeq = 0;
+function newTagDefinitionId(): string {
+  tagDefSeq += 1;
+  return `tag-${Date.now().toString(36)}-${tagDefSeq}`;
+}
+
+function readFavoriteFolders(): SidebarFavorite[] {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const folders: SidebarFavorite[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const value = item as Partial<SidebarFavorite>;
+      if (typeof value.path !== "string" || value.path.trim().length === 0) continue;
+      const dedupe = value.path.toLowerCase();
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      folders.push({
+        id:
+          typeof value.id === "string" && value.id.length > 0
+            ? value.id
+            : newFavoriteId(),
+        path: value.path,
+        name: typeof value.name === "string" ? value.name : "",
+      });
+    }
+    return folders;
+  } catch {
+    return [];
+  }
+}
+
+function writeFavoriteFolders(value: SidebarFavorite[]): void {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(value));
+  } catch {
+    // Storage is best effort.
+  }
+}
+
+function readSidebarSections(): SidebarSections {
+  try {
+    const raw = localStorage.getItem(PREF.sidebarSections);
+    if (!raw) return { ...DEFAULT_SIDEBAR_SECTIONS };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_SIDEBAR_SECTIONS };
+    const value = parsed as Partial<SidebarSections>;
+    return {
+      pinned:
+        typeof value.pinned === "boolean"
+          ? value.pinned
+          : DEFAULT_SIDEBAR_SECTIONS.pinned,
+      favorites:
+        typeof value.favorites === "boolean"
+          ? value.favorites
+          : DEFAULT_SIDEBAR_SECTIONS.favorites,
+      locations:
+        typeof value.locations === "boolean"
+          ? value.locations
+          : DEFAULT_SIDEBAR_SECTIONS.locations,
+      tags:
+        typeof value.tags === "boolean"
+          ? value.tags
+          : DEFAULT_SIDEBAR_SECTIONS.tags,
+      tools:
+        typeof value.tools === "boolean"
+          ? value.tools
+          : DEFAULT_SIDEBAR_SECTIONS.tools,
+    };
+  } catch {
+    return { ...DEFAULT_SIDEBAR_SECTIONS };
+  }
+}
+
+function writeSidebarSections(value: SidebarSections): void {
+  writePreference(PREF.sidebarSections, JSON.stringify(value));
+}
+
+function readHiddenSpecialFolders(): string[] {
+  try {
+    const raw = localStorage.getItem(PREF.hiddenSpecials);
+    if (raw === null) return [...RECOMMENDED_HIDDEN_SPECIALS];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...RECOMMENDED_HIDDEN_SPECIALS];
+    return parsed.filter(
+      (item): item is string => typeof item === "string" && item.length > 0,
+    );
+  } catch {
+    return [...RECOMMENDED_HIDDEN_SPECIALS];
+  }
+}
+
+function writeHiddenSpecialFolders(value: string[]): void {
+  writePreference(PREF.hiddenSpecials, JSON.stringify(value));
+}
+
+function readTagDefinitions(): TagDefinition[] {
+  const defaults = () =>
+    DEFAULT_TAG_DEFINITIONS.map((tag) => ({ ...tag }));
+  try {
+    const raw = localStorage.getItem(TAG_DEFS_KEY);
+    if (raw === null) return defaults();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return defaults();
+
+    const seen = new Set<string>();
+    const definitions: TagDefinition[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const value = item as Partial<TagDefinition>;
+      if (typeof value.id !== "string" || !value.id.trim()) continue;
+      if (seen.has(value.id)) continue;
+      const name =
+        typeof value.name === "string" && value.name.trim()
+          ? value.name.trim()
+          : "";
+      if (!name) continue;
+      const color =
+        typeof value.color === "string" &&
+        /^#[0-9a-f]{6}$/i.test(value.color)
+          ? value.color
+          : "#0a84ff";
+      seen.add(value.id);
+      definitions.push({ id: value.id, name, color });
+    }
+    // An explicit empty list means the user deleted every tag.
+    return definitions;
+  } catch {
+    return defaults();
+  }
+}
+
+function writeTagDefinitions(value: TagDefinition[]): void {
+  try {
+    localStorage.setItem(TAG_DEFS_KEY, JSON.stringify(value));
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function readTagAssignments(): TagAssignments {
+  try {
+    const raw = localStorage.getItem(TAGS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const definitions = readTagDefinitions();
+    const assignments: TagAssignments = {};
+    for (const [path, tags] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(tags)) continue;
+      const valid = sortTagIds(tags.filter(isTagId), definitions);
+      if (valid.length > 0) assignments[tagKey(path)] = valid;
+    }
+    return assignments;
+  } catch {
+    return {};
+  }
+}
+
+function writeTagAssignments(value: TagAssignments): void {
+  try {
+    localStorage.setItem(TAGS_KEY, JSON.stringify(value));
+  } catch {
+    // Tags are best effort; the session keeps working without persistence.
   }
 }
 
@@ -748,6 +1115,8 @@ function refreshPanesSoon(): void {
 }
 /** Monotonic token: only the newest `navigate` may commit its response. */
 let navSeq = 0;
+/** Guards the asynchronous global-tag lookup against a newer filter click. */
+let tagSeq = 0;
 
 let tabSeq = 0;
 /** Guards the async tail of `switchTab` against a second switch. */
@@ -759,9 +1128,28 @@ function newTabId(): string {
 }
 
 function ordered(state: ExplorerState): EntryDto[] {
-  const source =
-    state.query.trim() && state.results !== null ? state.results : state.entries;
-  return sortEntriesCached(source, state.sortKey, state.sortDir);
+  const tagMode = !state.query.trim() && state.tagFilter.length > 0;
+  const source = state.query.trim() && state.results !== null
+    ? state.results
+    : tagMode
+      ? state.tagResults ?? []
+      : state.entries;
+  const filtered =
+    !tagMode && state.tagFilter.length > 0
+      ? source.filter((entry) =>
+          matchesTagFilter(
+            state.tagAssignments,
+            entry.path,
+            state.tagFilter,
+          ),
+        )
+      : source;
+  return sortEntriesCached(
+    filtered,
+    state.sortKey,
+    state.sortDir,
+    state.foldersFirst,
+  );
 }
 
 function clipboardEquals(
@@ -993,7 +1381,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   anchor: null,
   renamingPath: null,
 
-  view: readString(PREF.view, "grid", ["grid", "list"]),
+  view: readString(PREF.view, "grid", ["grid", "list", "column", "gallery"]),
   gridColumns: 1,
   sortKey: readString(PREF.sortKey, "name", ["name", "date", "size", "kind"]),
   sortDir: readString(PREF.sortDir, "asc", ["asc", "desc"]),
@@ -1003,13 +1391,23 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   pendingScrollTop: null,
   showHidden: readBoolean(PREF.showHidden, false),
   startLocation: readString(PREF.startLocation, "last", ["last", "home", "start"]),
+  externalOpenMode: readString(PREF.externalOpenMode, "tab", ["tab", "window"]),
   restoreTabs: readBoolean(PREF.restoreTabs, true),
   sidebarFavorites: readBoolean(PREF.sidebarFavorites, true),
+  favoriteFolders: readFavoriteFolders(),
+  sidebarSections: readSidebarSections(),
+  hiddenSpecialFolders: readHiddenSpecialFolders(),
+  foldersFirst: readBoolean(PREF.foldersFirst, true),
   singleClickOpen: readBoolean(PREF.singleClickOpen, false),
   confirmDelete: readBoolean(PREF.confirmDelete, true),
   selectionBar: readBoolean(PREF.selectionBar, true),
   itemCheckboxes: readBoolean(PREF.itemCheckboxes, false),
   showThumbnails: readBoolean(PREF.showThumbnails, true),
+  tagDefinitions: readTagDefinitions(),
+  tagAssignments: readTagAssignments(),
+  tagFilter: [],
+  tagResults: null,
+  tagLoading: false,
   listColumns: readListColumns(),
   previewOpen: readBoolean(PREF.preview, true),
   quickLookOpen: false,
@@ -1086,16 +1484,22 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       initAttempts = 0;
 
       const home = specials.find((folder) => folder.id === "home")?.path ?? system.home;
-      const saved = localStorage.getItem(LAST_PATH_KEY);
+      // A secondary window is pinned to the folder it was opened at and never
+      // restores (or overwrites) the main window's session.
+      const secondary = isSecondaryWindow();
+      const secondaryPath = secondary ? secondaryStartPath() : null;
+      const secondarySelect = secondary ? secondaryStartSelect() : null;
+      const saved = secondary ? null : localStorage.getItem(LAST_PATH_KEY);
       const target =
-        get().startLocation === "home"
+        secondaryPath ||
+        (get().startLocation === "home"
           ? home
           : saved && saved.trim()
             ? saved
-            : home;
+            : home);
 
       // A folder opened from Explorer (or “用 Oriel 打开”) wins over history.
-      const [startup] = await takeStartupPaths();
+      const [startup] = secondary ? [] : await takeStartupPaths();
       const startupPath = startup?.path?.trim() ?? "";
       const initial = startupPath || target;
 
@@ -1105,13 +1509,16 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       }
       // A file passed by the shell (context menu) is selected in its folder.
       if (startup?.select) get().selectPath(startup.select);
+      if (secondarySelect) get().selectPath(secondarySelect);
 
-      // Opening a folder from Explorer always wins over the start page.
-      if (!startupPath && get().startLocation === "start") {
-        set({ route: "home" });
-      } else if (!startupPath && get().startLocation === "last" && get().restoreTabs) {
-        // Rebuild the previous tab strip after the first listing has painted.
-        await get().restoreTabSession();
+      if (!secondary) {
+        // Opening a folder from Explorer always wins over the start page.
+        if (!startupPath && get().startLocation === "start") {
+          set({ route: "home" });
+        } else if (!startupPath && get().startLocation === "last" && get().restoreTabs) {
+          // Rebuild the previous tab strip after the first listing has painted.
+          await get().restoreTabSession();
+        }
       }
       set({ tabsReady: true });
     } catch (error) {
@@ -1138,7 +1545,21 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     const seq = (navSeq += 1);
     closeSearchStream();
     searchSeq += 1;
-    set({ loading: true, error: null, query: "", searchText: "", searchFilters: EMPTY_SEARCH_FILTERS, results: null, searching: false });
+    tagSeq += 1;
+    // Navigating leaves the global tag view: the folder's own contents are what
+    // the user asked for next.
+    set({
+      loading: true,
+      error: null,
+      query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
+      results: null,
+      searching: false,
+      tagFilter: [],
+      tagResults: null,
+      tagLoading: false,
+    });
 
     try {
       const response = await api.list(target, get().showHidden);
@@ -1146,14 +1567,17 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       // actually looking at now.
       if (seq !== navSeq) return;
 
+      const secondary = isSecondaryWindow();
       const recentFolders = [
         response.path,
         ...get().recentFolders.filter((item) => item !== response.path),
       ].slice(0, 12);
-      try {
-        localStorage.setItem(RECENT_KEY, JSON.stringify(recentFolders));
-      } catch {
-        // Private mode: the list simply stays per session.
+      if (!secondary) {
+        try {
+          localStorage.setItem(RECENT_KEY, JSON.stringify(recentFolders));
+        } catch {
+          // Private mode: the list simply stays per session.
+        }
       }
 
       set((state) => {
@@ -1176,7 +1600,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
           historyIndex = options.index;
         }
 
-        localStorage.setItem(LAST_PATH_KEY, response.path);
+        if (!secondary) localStorage.setItem(LAST_PATH_KEY, response.path);
 
         // Restore how this folder was left: view mode, sorting, grouping, scroll.
         const saved = folderViewFor(response.path);
@@ -1282,7 +1706,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     void get().navigate(target);
   },
 
-  openTab(path) {
+  async openTab(path) {
     const state = get();
     const target = path ?? state.path;
     if (!target) return;
@@ -1319,7 +1743,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       history: [target],
       historyIndex: 0,
     });
-    void get().navigate(target, { history: "none" });
+    await get().navigate(target, { history: "none" });
   },
 
   closeTab(id, force = false) {
@@ -1550,7 +1974,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   },
 
   reload() {
-    const { path } = get();
+    const { path, tagFilter } = get();
+    if (tagFilter.length > 0) return get().loadTagResults();
     if (!path) {
       initStarted = false;
       void get().init();
@@ -1569,8 +1994,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     if (path) rememberFolderView(path, { groupKey: key });
     scheduleFolderViewsFlush();
     // Group headers need full-width rows, which only the list view has.
-    const wasGrid = get().view === "grid";
-    const switchView = key !== "none" && wasGrid;
+    const switchView = key !== "none" && get().view !== "list";
     set({ groupKey: key, ...(switchView ? { view: "list" as ViewMode } : {}) });
     writePreference(PREF.group, key);
     if (switchView) {
@@ -1616,11 +2040,21 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   },
 
   setView(view) {
-    const { path } = get();
-    if (path) rememberFolderView(path, { view });
+    const { path, groupKey } = get();
+    // Group headers only exist in the list view; carrying a group into the
+    // column/gallery views would promise a grouping that is never rendered.
+    const clearGroup =
+      (view === "column" || view === "gallery") && groupKey !== "none";
+    if (path) {
+      rememberFolderView(path, {
+        view,
+        ...(clearGroup ? { groupKey: "none" as GroupKey } : {}),
+      });
+    }
     scheduleFolderViewsFlush();
-    set({ view });
+    set({ view, ...(clearGroup ? { groupKey: "none" as GroupKey } : {}) });
     writePreference(PREF.view, view);
+    if (clearGroup) writePreference(PREF.group, "none");
   },
 
   setSort(key) {
@@ -1682,9 +2116,110 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.startLocation, value);
   },
 
+  setExternalOpenMode(value) {
+    set({ externalOpenMode: value });
+    writePreference(PREF.externalOpenMode, value);
+  },
+
   setSidebarFavorites(value) {
     set({ sidebarFavorites: value });
     writePreference(PREF.sidebarFavorites, value);
+  },
+
+  addFavorite(path, name) {
+    const clean = path?.trim();
+    if (!clean) return;
+    if (isArchivePath(clean)) {
+      get().notify("归档内的位置不能收藏");
+      return;
+    }
+    const platform = get().system?.platform ?? "win32";
+    if (
+      get().favoriteFolders.some((item) =>
+        samePath(item.path, clean, platform),
+      )
+    ) {
+      get().notify("这个位置已在收藏中");
+      return;
+    }
+    const special = get().specials.find((item) =>
+      samePath(item.path, clean, platform),
+    );
+    const drive = get().drives.find((item) =>
+      samePath(item.path, clean, platform),
+    );
+    const label =
+      name?.trim() ||
+      special?.name ||
+      drive?.label ||
+      drive?.name ||
+      basename(clean) ||
+      clean;
+    const favorite: SidebarFavorite = {
+      id: newFavoriteId(),
+      path: clean,
+      name: label,
+    };
+    const favoriteFolders = [...get().favoriteFolders, favorite];
+    // Adding a favourite should make it visible even if the section was hidden.
+    const sidebarSections = { ...get().sidebarSections, pinned: true };
+    set({ favoriteFolders, sidebarSections });
+    writeFavoriteFolders(favoriteFolders);
+    writeSidebarSections(sidebarSections);
+    get().notify(`已添加到收藏：${label}`);
+  },
+
+  removeFavorite(id) {
+    const target = get().favoriteFolders.find((item) => item.id === id);
+    const favoriteFolders = get().favoriteFolders.filter(
+      (item) => item.id !== id,
+    );
+    if (favoriteFolders.length === get().favoriteFolders.length) return;
+    set({ favoriteFolders });
+    writeFavoriteFolders(favoriteFolders);
+    if (target) get().notify(`已从收藏移除：${target.name}`);
+  },
+
+  moveFavorite(id, toIndex) {
+    const state = get();
+    const from = state.favoriteFolders.findIndex((item) => item.id === id);
+    if (from < 0) return;
+    const next = [...state.favoriteFolders];
+    const [favorite] = next.splice(from, 1);
+    if (!favorite) return;
+    const target = Math.max(0, Math.min(next.length, toIndex));
+    next.splice(target, 0, favorite);
+    set({ favoriteFolders: next });
+    writeFavoriteFolders(next);
+  },
+
+  setSidebarSection(key, visible) {
+    const sidebarSections = { ...get().sidebarSections, [key]: visible };
+    set({ sidebarSections });
+    writeSidebarSections(sidebarSections);
+  },
+
+  setSpecialFolderVisible(id, visible) {
+    const current = get().hiddenSpecialFolders;
+    const next = visible
+      ? current.filter((item) => item !== id)
+      : current.includes(id)
+        ? current
+        : [...current, id];
+    set({ hiddenSpecialFolders: next });
+    writeHiddenSpecialFolders(next);
+  },
+
+  resetSpecialFolders() {
+    const hidden = [...RECOMMENDED_HIDDEN_SPECIALS];
+    set({ hiddenSpecialFolders: hidden });
+    writeHiddenSpecialFolders(hidden);
+    get().notify("已恢复推荐的常用位置");
+  },
+
+  setFoldersFirst(value) {
+    set({ foldersFirst: value });
+    writePreference(PREF.foldersFirst, value);
   },
 
   setSingleClickOpen(value) {
@@ -1718,6 +2253,277 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.listColumns, JSON.stringify(next));
   },
 
+  addTagDefinition(name, color) {
+    const clean = name.trim();
+    if (!clean) return "";
+    const tag: TagDefinition = {
+      id: newTagDefinitionId(),
+      name: clean,
+      color: /^#[0-9a-f]{6}$/i.test(color) ? color : "#0a84ff",
+    };
+    const tagDefinitions = [...get().tagDefinitions, tag];
+    set({ tagDefinitions });
+    writeTagDefinitions(tagDefinitions);
+    return tag.id;
+  },
+
+  updateTagDefinition(id, patch) {
+    let changed = false;
+    const tagDefinitions = get().tagDefinitions.map((tag) => {
+      if (tag.id !== id) return tag;
+      const name =
+        patch.name !== undefined && patch.name.trim()
+          ? patch.name.trim()
+          : tag.name;
+      const color =
+        patch.color !== undefined && /^#[0-9a-f]{6}$/i.test(patch.color)
+          ? patch.color
+          : tag.color;
+      if (name === tag.name && color === tag.color) return tag;
+      changed = true;
+      return { ...tag, name, color };
+    });
+    if (!changed) return;
+    set({ tagDefinitions });
+    writeTagDefinitions(tagDefinitions);
+  },
+
+  deleteTagDefinition(id) {
+    const tagDefinitions = get().tagDefinitions.filter(
+      (tag) => tag.id !== id,
+    );
+    if (tagDefinitions.length === get().tagDefinitions.length) return;
+
+    let assignments = get().tagAssignments;
+    let changed = false;
+    const next: TagAssignments = {};
+    for (const [path, tags] of Object.entries(assignments)) {
+      if (!tags.includes(id)) {
+        next[path] = tags;
+        continue;
+      }
+      changed = true;
+      const remaining = tags.filter((tag) => tag !== id);
+      if (remaining.length > 0) next[path] = remaining;
+    }
+    if (changed) assignments = next;
+
+    const tagFilter = get().tagFilter.filter((tag) => tag !== id);
+    set({ tagDefinitions, tagAssignments: assignments, tagFilter });
+    writeTagDefinitions(tagDefinitions);
+    if (changed) writeTagAssignments(assignments);
+    if (tagFilter.length > 0) void get().loadTagResults();
+    else set({ tagResults: null, tagLoading: false });
+  },
+
+  replaceTagData(definitions, assignments) {
+    const tagDefinitions = definitions
+      ? (() => {
+          const seen = new Set<string>();
+          const out: TagDefinition[] = [];
+          for (const item of definitions) {
+            if (!item || typeof item.id !== "string" || !item.id.trim()) continue;
+            if (seen.has(item.id)) continue;
+            const name =
+              typeof item.name === "string" && item.name.trim()
+                ? item.name.trim()
+                : "";
+            if (!name) continue;
+            seen.add(item.id);
+            out.push({
+              id: item.id,
+              name,
+              color:
+                typeof item.color === "string" &&
+                /^#[0-9a-f]{6}$/i.test(item.color)
+                  ? item.color
+                  : "#0a84ff",
+            });
+          }
+          return out;
+        })()
+      : get().tagDefinitions;
+
+    const valid = new Set(tagDefinitions.map((tag) => tag.id));
+    const clean: TagAssignments = {};
+    for (const [path, tags] of Object.entries(assignments)) {
+      const kept = sortTagIds(
+        tags.filter((tag) => isTagId(tag) && valid.has(tag)),
+        tagDefinitions,
+      );
+      if (kept.length > 0) clean[tagKey(path)] = kept;
+    }
+
+    const tagFilter = get().tagFilter.filter((tag) => valid.has(tag));
+    set({
+      tagDefinitions,
+      tagAssignments: clean,
+      tagFilter,
+      selected: [],
+      anchor: null,
+    });
+    writeTagDefinitions(tagDefinitions);
+    writeTagAssignments(clean);
+    if (tagFilter.length > 0) void get().loadTagResults();
+    else set({ tagResults: null, tagLoading: false });
+  },
+
+  setEntryTags(paths, tags) {
+    if (paths.length === 0) return;
+    const canonical = sortTagIds(tags, get().tagDefinitions);
+    let assignments = get().tagAssignments;
+    let changed = false;
+
+    for (const path of paths) {
+      const key = tagKey(path);
+      const existing = assignments[key] ?? [];
+      const same =
+        existing.length === canonical.length &&
+        existing.every((tag, index) => tag === canonical[index]);
+      if (same) continue;
+      if (!changed) {
+        assignments = { ...assignments };
+        changed = true;
+      }
+      if (canonical.length === 0) delete assignments[key];
+      else assignments[key] = canonical;
+    }
+    if (!changed) return;
+
+    const filter = get().tagFilter;
+    const selected =
+      filter.length > 0
+        ? get().selected.filter((path) =>
+            matchesTagFilter(assignments, path, filter),
+          )
+        : get().selected;
+    set({
+      tagAssignments: assignments,
+      selected,
+      anchor: selected[0] ?? null,
+    });
+    writeTagAssignments(assignments);
+    // The sidebar filter lists tagged items across every folder, so removing a
+    // tag can drop rows from the current global result set.
+    if (get().tagFilter.length > 0) void get().loadTagResults();
+  },
+
+  async loadTagResults() {
+    const seq = (tagSeq += 1);
+    const filter = get().tagFilter;
+    if (filter.length === 0) {
+      set({ tagResults: null, tagLoading: false });
+      return;
+    }
+    const assignments = get().tagAssignments;
+    const paths = Object.entries(assignments)
+      .filter(([, tags]) => filter.every((tag) => tags.includes(tag)))
+      .map(([key]) => key.replace(/\//g, "\\"));
+    if (paths.length === 0) {
+      set({ tagResults: [], tagLoading: false, selected: [], anchor: null });
+      return;
+    }
+
+    set({ tagLoading: true });
+    const platform = get().system?.platform ?? "win32";
+    const parents = [
+      ...new Set(
+        paths
+          .map((path) => parentPath(path, platform))
+          .filter((path): path is string => Boolean(path)),
+      ),
+    ];
+    const byKey = new Map<string, EntryDto>();
+    // One listing per parent restores the real on-disk casing, size and dates;
+    // the tag index itself only keeps a lower-case lookup key.
+    for (let index = 0; index < parents.length; index += 8) {
+      const batch = parents.slice(index, index + 8);
+      const lists = await Promise.all(
+        batch.map((parent) =>
+          api.list(parent, true).catch(() => null),
+        ),
+      );
+      if (seq !== tagSeq) return;
+      for (const list of lists) {
+        if (!list) continue;
+        for (const item of list.entries) {
+          byKey.set(tagKey(item.path), item);
+        }
+      }
+    }
+
+    const results = paths
+      .map((path) => byKey.get(tagKey(path)))
+      .filter((entry): entry is EntryDto => Boolean(entry));
+    if (seq !== tagSeq) return;
+    const selected = get().selected.filter((path) =>
+      results.some((entry) => entry.path === path),
+    );
+    set({
+      tagResults: results,
+      tagLoading: false,
+      selected,
+      anchor: selected[0] ?? null,
+    });
+  },
+
+  toggleTagFilter(tag) {
+    const filter = get().tagFilter;
+    const next = filter.includes(tag)
+      ? filter.filter((item) => item !== tag)
+      : [...filter, tag];
+
+    // A tag is a library-wide query, not a per-folder column filter. Leave any
+    // tool/search view and return to the listing so the results are visible.
+    closeSearchStream();
+    searchSeq += 1;
+    if (get().layout !== "1") get().setLayout("1");
+    set({
+      route: "files",
+      tagFilter: next,
+      tagResults: null,
+      tagLoading: next.length > 0,
+      query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
+      results: null,
+      searching: false,
+      contextMenu: null,
+      dialog: null,
+      selected: [],
+      anchor: null,
+    });
+    void get().loadTagResults();
+  },
+
+  clearTagFilter() {
+    tagSeq += 1;
+    set({
+      tagFilter: [],
+      tagResults: null,
+      tagLoading: false,
+      selected: [],
+      anchor: null,
+    });
+  },
+
+  clearAllTags() {
+    tagSeq += 1;
+    set({
+      tagAssignments: {},
+      tagFilter: [],
+      tagResults: null,
+      tagLoading: false,
+      selected: [],
+      anchor: null,
+    });
+    writeTagAssignments({});
+  },
+
+  replaceTagAssignments(assignments) {
+    get().replaceTagData(undefined, assignments);
+  },
+
   resetPreferences() {
     set({
       view: "grid",
@@ -1728,6 +2534,10 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       restoreTabs: true,
       groupKey: "none",
       sidebarFavorites: true,
+      sidebarSections: { ...DEFAULT_SIDEBAR_SECTIONS },
+      hiddenSpecialFolders: [...RECOMMENDED_HIDDEN_SPECIALS],
+      tagFilter: [],
+      foldersFirst: true,
       singleClickOpen: false,
       confirmDelete: true,
       selectionBar: true,
@@ -1748,6 +2558,9 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       // Ignore storage failures.
     }
     writePreference(PREF.sidebarFavorites, true);
+    writeSidebarSections({ ...DEFAULT_SIDEBAR_SECTIONS });
+    writeHiddenSpecialFolders([...RECOMMENDED_HIDDEN_SPECIALS]);
+    writePreference(PREF.foldersFirst, true);
     writePreference(PREF.singleClickOpen, false);
     writePreference(PREF.confirmDelete, true);
     writePreference(PREF.selectionBar, true);
@@ -1849,6 +2662,60 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   },
 
   closeCleanup() {
+    set({ route: "files" });
+    if (get().layout !== "1") return;
+    const { path } = get();
+    if (path) void get().navigate(path, { history: "none" });
+  },
+
+  openDuplicates() {
+    closeSearchStream();
+    searchSeq += 1;
+    set({
+      route: "duplicates",
+      contextMenu: null,
+      dialog: null,
+      query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
+      results: null,
+      searching: false,
+      searchScanned: 0,
+      searchTruncated: false,
+      searchTimedOut: false,
+      searchScanCapped: false,
+      searchLimitReached: false,
+    });
+  },
+
+  closeDuplicates() {
+    set({ route: "files" });
+    if (get().layout !== "1") return;
+    const { path } = get();
+    if (path) void get().navigate(path, { history: "none" });
+  },
+
+  openImageBed() {
+    closeSearchStream();
+    searchSeq += 1;
+    set({
+      route: "imagebed",
+      contextMenu: null,
+      dialog: null,
+      query: "",
+      searchText: "",
+      searchFilters: EMPTY_SEARCH_FILTERS,
+      results: null,
+      searching: false,
+      searchScanned: 0,
+      searchTruncated: false,
+      searchTimedOut: false,
+      searchScanCapped: false,
+      searchLimitReached: false,
+    });
+  },
+
+  closeImageBed() {
     set({ route: "files" });
     if (get().layout !== "1") return;
     const { path } = get();
@@ -2021,7 +2888,10 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     const platform = system?.platform ?? "win32";
     const match =
       entries.find((entry) => samePath(entry.path, target, platform)) ??
-      results?.find((entry) => samePath(entry.path, target, platform));
+      results?.find((entry) => samePath(entry.path, target, platform)) ??
+      get().tagResults?.find((entry) =>
+        samePath(entry.path, target, platform),
+      );
     get().selectOnly(match?.path ?? target);
   },
 
@@ -2199,13 +3069,120 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       get().notify("先选择要压缩的项目");
       return;
     }
-    const stem = (basename(selected[0]).replace(/\.[^.]+$/, "") || "压缩文件").trim();
+    if (isArchivePath(path)) {
+      get().notify("归档内容只读，请先解压到文件夹");
+      return;
+    }
+    const stem = (
+      basename(selected[0]).replace(/\.[^.]+$/, "") || "压缩文件"
+    ).trim();
+    set({
+      dialog: {
+        kind: "compress",
+        paths: [...selected],
+        target: path,
+        defaultName: `${stem}.zip`,
+      },
+    });
+  },
+
+  async createArchive(paths, target, name, options) {
     try {
-      const created = await api.createArchive(selected, path, `${stem}.zip`);
+      const created = await api.createArchive(paths, target, name, options);
       await get().reload();
       set({ selected: [created.path], anchor: created.path });
+      get().pushUndo({
+        label: "创建压缩包",
+        run: async () => {
+          await api.remove([created.path]);
+        },
+      });
       get().notify("已创建压缩包");
+      return true;
     } catch (error) {
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+      return false;
+    }
+  },
+
+  async deleteArchiveEntries(paths) {
+    if (paths.length === 0) return;
+    try {
+      const { removed } = await api.archiveDelete(paths);
+      await get().reload();
+      set({ selected: [], anchor: null });
+      get().notify(`已从压缩包删除 ${removed} 项`);
+    } catch (error) {
+      if (
+        error instanceof ApiRequestError &&
+        error.code === "ARCHIVE_PASSWORD_REQUIRED"
+      ) {
+        set({
+          dialog: { kind: "archive-password", action: "delete", paths: [...paths] },
+        });
+        return;
+      }
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+    }
+  },
+
+  async submitArchivePassword(password) {
+    const dialog = get().dialog;
+    if (!dialog || dialog.kind !== "archive-password") return null;
+    try {
+      if (dialog.action === "add") {
+        const { added } = await api.archiveAdd(
+          dialog.archive,
+          dialog.paths,
+          password,
+        );
+        await get().reload();
+        get().notify(`已向压缩包添加 ${added} 项`);
+      } else {
+        const { removed } = await api.archiveDelete(dialog.paths, password);
+        await get().reload();
+        set({ selected: [], anchor: null });
+        get().notify(`已从压缩包删除 ${removed} 项`);
+      }
+      set({ dialog: null });
+      return null;
+    } catch (error) {
+      if (
+        error instanceof ApiRequestError &&
+        error.code === "ARCHIVE_PASSWORD_INCORRECT"
+      ) {
+        return "密码不正确，请重试";
+      }
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+      return null;
+    }
+  },
+
+  async addToArchive(target, sources) {
+    const real = sources.filter((source) => !isArchivePath(source));
+    if (real.length === 0) {
+      get().notify("没有可添加的本地文件");
+      return;
+    }
+    try {
+      const { added } = await api.archiveAdd(target, real);
+      await get().reload();
+      get().notify(`已向压缩包添加 ${added} 项`);
+    } catch (error) {
+      if (
+        error instanceof ApiRequestError &&
+        error.code === "ARCHIVE_PASSWORD_REQUIRED"
+      ) {
+        set({
+          dialog: {
+            kind: "archive-password",
+            action: "add",
+            archive: target,
+            paths: real,
+          },
+        });
+        return;
+      }
       set({ dialog: { kind: "error", message: errorMessage(error) } });
     }
   },
@@ -2229,6 +3206,180 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   async reveal(target) {
     try {
       await api.reveal(target);
+    } catch (error) {
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+    }
+  },
+
+  async createShortcut(path) {
+    try {
+      const created = await api.createShortcut(path);
+      await get().reload();
+      set({ selected: [created.path], anchor: created.path });
+      get().notify("已创建快捷方式");
+    } catch (error) {
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+    }
+  },
+
+  async setReadonly(paths, readonly) {
+    if (paths.length === 0) return;
+    try {
+      await api.setReadonly(paths, readonly);
+      await get().reload();
+      get().notify(
+        readonly
+          ? `已设为只读（${paths.length} 项）`
+          : `已取消只读（${paths.length} 项）`,
+      );
+    } catch (error) {
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+    }
+  },
+
+  async publishToImageBed(paths) {
+    const images = paths.filter((path) => isImagePath(path));
+    if (images.length === 0) {
+      get().notify("选中的项目里没有图片");
+      return;
+    }
+    const config = readImageBedConfig();
+    if (!isImageBedConfigured(config)) {
+      set({
+        dialog: {
+          kind: "error",
+          message:
+            "还没有配置图床。请打开 设置 → 图床，填写 GitHub 或 Gitee 仓库、分支和 Token 后再试。",
+        },
+      });
+      return;
+    }
+
+    const updateProgress = (
+      completed: number,
+      failed: number,
+      current: string,
+    ) => {
+      const dialog = get().dialog;
+      if (dialog?.kind !== "imagebed-progress") return;
+      set({ dialog: { ...dialog, completed, failed, current } });
+    };
+
+    set({
+      dialog: {
+        kind: "imagebed-progress",
+        provider: config.provider,
+        total: images.length,
+        completed: 0,
+        failed: 0,
+        current: basename(images[0]),
+      },
+    });
+
+    const items: Array<{ name: string; url: string }> = [];
+    const records: ImageBedRecord[] = [];
+    const errors: string[] = [];
+    let copied = false;
+
+    let completed = 0;
+    for (const path of images) {
+      const name = basename(path);
+      updateProgress(completed, errors.length, name);
+      try {
+        const response = await fetch(api.downloadUrl(path));
+        if (!response.ok) throw new Error(`读取图片失败（HTTP ${response.status}）`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        let binary = "";
+        const chunk = 0x8000;
+        for (let index = 0; index < bytes.length; index += chunk) {
+          binary += String.fromCharCode(
+            ...bytes.subarray(index, index + chunk),
+          );
+        }
+        const result = await api.uploadImage({
+          provider: config.provider,
+          token: config.token,
+          owner: config.owner,
+          repo: config.repo,
+          branch: config.branch,
+          pathPrefix: config.pathPrefix,
+          cdnBase: config.cdnBase,
+          filename: name,
+          mime: imageMimeForPath(path),
+          contentBase64: btoa(binary),
+        });
+        items.push({ name, url: result.url });
+        records.push({
+          id: `${Date.now()}-${items.length}`,
+          url: result.url,
+          path: result.path,
+          name,
+          provider: config.provider,
+          uploadedAt: Date.now(),
+        });
+      } catch (error) {
+        errors.push(`${name}：${errorMessage(error)}`);
+      }
+      completed += 1;
+      updateProgress(completed, errors.length, "");
+    }
+
+    if (records.length > 0) {
+      writeImageBedHistory([...records, ...readImageBedHistory()].slice(0, 100));
+      const text = items.map((item) => item.url).join("\n");
+      void navigator.clipboard?.writeText(text).catch(() => undefined);
+    }
+
+    if (items.length > 0) {
+      set({
+        dialog: {
+          kind: "imagebed-result",
+          provider: config.provider,
+          items,
+          errors,
+          copied,
+        },
+      });
+      const result = errors.length > 0
+        ? `已发布 ${items.length} 张，${errors.length} 张失败`
+        : `已发布 ${items.length} 张图片`;
+      get().notify(copied ? `${result}，链接已复制` : result);
+    } else {
+      set({
+        dialog: {
+          kind: "error",
+          message: errors.join("\n") || "图片上传失败",
+        },
+      });
+    }
+  },
+
+  async openWith(path, handler) {
+    try {
+      await api.openWith(path, handler);
+    } catch (error) {
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+    }
+  },
+
+  async share(path) {
+    try {
+      const result = await api.share(path);
+      get().notify(
+        result.verb === "properties"
+          ? "系统没有提供共享入口，已打开属性"
+          : "已打开共享",
+      );
+    } catch (error) {
+      set({ dialog: { kind: "error", message: errorMessage(error) } });
+    }
+  },
+
+  async sendTo(target, paths) {
+    if (paths.length === 0) return;
+    try {
+      await api.sendTo(target, paths);
+      get().notify(`已发送到 ${basename(target) || target}`);
     } catch (error) {
       set({ dialog: { kind: "error", message: errorMessage(error) } });
     }
@@ -2510,10 +3661,6 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   async paste() {
     const target = get().path;
     if (!target) return;
-    if (isArchivePath(target)) {
-      get().notify("归档内容只读，请先解压到文件夹");
-      return;
-    }
 
     // The system clipboard is the source of truth: Explorer, QQ and our own
     // Ctrl+C all write it, and the helper answers in a few milliseconds. The
@@ -2533,6 +3680,11 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
     if (!source || source.paths.length === 0) {
       get().notify("剪贴板里没有可粘贴的项目");
+      return;
+    }
+
+    if (isArchivePath(target)) {
+      await get().addToArchive(target, source.paths);
       return;
     }
 
@@ -2559,7 +3711,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   async dropPaths(paths, target, kind = "move") {
     if (isArchivePath(target)) {
-      get().notify("归档内容只读，请先解压到文件夹");
+      await get().addToArchive(target, paths);
       return;
     }
     const platform = get().system?.platform ?? "win32";
@@ -2623,12 +3775,29 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
           }
           if (kind === "copy") {
             await api.remove(created);
+            const assignments = removeTagPaths(
+              get().tagAssignments,
+              created,
+            );
+            if (assignments !== get().tagAssignments) {
+              set({ tagAssignments: assignments });
+              writeTagAssignments(assignments);
+            }
             return;
           }
           const platform = get().system?.platform ?? "win32";
           for (let index = 0; index < created.length; index += 1) {
             const parent = parentPath(sources[index] as string, platform);
             if (parent) await api.move([created[index] as string], parent);
+          }
+          const assignments = remapTagPairs(
+            get().tagAssignments,
+            created,
+            sources,
+          );
+          if (assignments !== get().tagAssignments) {
+            set({ tagAssignments: assignments });
+            writeTagAssignments(assignments);
           }
         },
       });
@@ -2728,9 +3897,24 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     pendingUndo.delete(task.id);
     const target = pendingTarget.get(task.id);
     pendingTarget.delete(task.id);
+    const sources = pendingSources.get(task.id) ?? [];
     pendingSources.delete(task.id);
 
     if (task.status === "done") {
+      if (
+        sources.length > 0 &&
+        task.created.length > 0 &&
+        (task.kind === "move" || task.kind === "copy")
+      ) {
+        const assignments =
+          task.kind === "move"
+            ? remapTagPairs(get().tagAssignments, sources, task.created)
+            : copyTagPairs(get().tagAssignments, sources, task.created);
+        if (assignments !== get().tagAssignments) {
+          set({ tagAssignments: assignments });
+          writeTagAssignments(assignments);
+        }
+      }
       if (undo) get().pushUndo(undo);
       if (target && get().path === target && task.created.length > 0) {
         set({ selected: task.created, anchor: task.created[0] ?? null });
@@ -2963,6 +4147,15 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
     try {
       const renamed = await api.rename(path, trimmed);
+      const assignments = remapTagAssignments(
+        get().tagAssignments,
+        path,
+        renamed.path,
+      );
+      if (assignments !== get().tagAssignments) {
+        set({ tagAssignments: assignments });
+        writeTagAssignments(assignments);
+      }
       set({ renamingPath: null });
       await get().reload();
       set({ selected: [renamed.path], anchor: renamed.path });
@@ -2970,6 +4163,15 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
         label: `重命名 “${previous}”`,
         run: async () => {
           await api.rename(renamed.path, previous);
+          const back = remapTagAssignments(
+            get().tagAssignments,
+            renamed.path,
+            path,
+          );
+          if (back !== get().tagAssignments) {
+            set({ tagAssignments: back });
+            writeTagAssignments(back);
+          }
         },
       });
       get().notify("已重命名");
@@ -2993,12 +4195,30 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     try {
       const previous = dialog.entry;
       const renamed = await api.rename(previous.path, name);
+      const assignments = remapTagAssignments(
+        get().tagAssignments,
+        previous.path,
+        renamed.path,
+      );
+      if (assignments !== get().tagAssignments) {
+        set({ tagAssignments: assignments });
+        writeTagAssignments(assignments);
+      }
       await get().reload();
       set({ selected: [renamed.path], anchor: renamed.path });
       get().pushUndo({
         label: `重命名 “${previous.name}”`,
         run: async () => {
           await api.rename(renamed.path, previous.name);
+          const back = remapTagAssignments(
+            get().tagAssignments,
+            renamed.path,
+            previous.path,
+          );
+          if (back !== get().tagAssignments) {
+            set({ tagAssignments: back });
+            writeTagAssignments(back);
+          }
         },
       });
       get().notify("已重命名");
@@ -3014,6 +4234,15 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
     try {
       const { renamed } = await api.batchRename(items);
+      const assignments = remapTagPairs(
+        get().tagAssignments,
+        renamed.map((item) => item.from),
+        renamed.map((item) => item.to),
+      );
+      if (assignments !== get().tagAssignments) {
+        set({ tagAssignments: assignments });
+        writeTagAssignments(assignments);
+      }
       await get().reload();
       const paths = renamed.map((item) => item.to);
       set({ selected: paths, anchor: paths[0] ?? null });
@@ -3027,6 +4256,15 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
                 name: basename(item.from),
               })),
             );
+            const back = remapTagPairs(
+              get().tagAssignments,
+              renamed.map((item) => item.to),
+              renamed.map((item) => item.from),
+            );
+            if (back !== get().tagAssignments) {
+              set({ tagAssignments: back });
+              writeTagAssignments(back);
+            }
           },
         });
       }

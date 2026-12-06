@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { ToggleButton, ToggleButtonGroup } from "@heroui/react";
 import {
+  AppWindow,
   ClipboardPaste,
   Copy,
   Eye,
@@ -9,13 +10,18 @@ import {
   FolderPlus,
   Info,
   Link2,
+  Lock,
   MonitorUp,
   MoreHorizontal,
   Pencil,
   RefreshCw,
   Scissors,
   LassoSelect,
+  Send,
   Settings2,
+  Share2,
+  Star,
+  Tag,
   Terminal,
   Trash2,
   Undo2,
@@ -56,6 +62,13 @@ const POOR_SAMPLE_EXTENSIONS = new Set(["ini", "lnk", "url", "tmp"]);
 const MENU_ICONS: Record<string, ReactNode> = {
   open: <FolderOpen className="size-3.5" />,
   "show-info": <Info className="size-3.5" />,
+  favorite: <Star className="size-3.5" />,
+  tags: <Tag className="size-3.5" />,
+  shortcut: <Link2 className="size-3.5" />,
+  readonly: <Lock className="size-3.5" />,
+  "open-with": <AppWindow className="size-3.5" />,
+  "send-to": <Send className="size-3.5" />,
+  share: <Share2 className="size-3.5" />,
   properties: <Settings2 className="size-3.5" />,
   "file-locks": <MoreHorizontal className="size-3.5" />,
   copy: <Copy className="size-3.5" />,
@@ -73,6 +86,7 @@ const MENU_ICONS: Record<string, ReactNode> = {
   "canvas-copy-path": <Link2 className="size-3.5" />,
   "canvas-reveal": <MonitorUp className="size-3.5" />,
   "canvas-info": <Info className="size-3.5" />,
+  "canvas-favorite": <Star className="size-3.5" />,
   "canvas-compress": <FolderPlus className="size-3.5" />,
   "canvas-rename-batch": <Pencil className="size-3.5" />,
   // Quick-row icons.
@@ -230,8 +244,9 @@ export function SettingsContextMenu() {
       push("new", "新建");
       items.push(separator("sep-canvas-1"));
       push("canvas-select-all", "全选");
+      push("canvas-favorite", "将当前文件夹添加到收藏");
       items.push(separator("sep-canvas-2"));
-      push("canvas-compress", "压缩所选为 ZIP");
+      push("canvas-compress", "压缩所选…");
       push("canvas-rename-batch", "批量重命名…");
       push("canvas-terminal", "在此处打开终端");
       push("canvas-copy-path", "复制当前路径");
@@ -245,6 +260,13 @@ export function SettingsContextMenu() {
 
     push("open", "打开");
     push("show-info", "显示简介");
+    if (isFolder) push("favorite", "添加到边栏收藏");
+    push("tags", "标签");
+    push("shortcut", "创建快捷方式");
+    push("readonly", "设为 / 取消只读");
+    if (mode === "file") push("open-with", "打开方式…");
+    push("send-to", "发送到");
+    push("share", "共享…");
     if (mode === "file") push("file-locks", "查看占用进程");
     if (nativeShell) push("properties", "属性…");
     items.push(separator("sep-0"));

@@ -34,5 +34,13 @@ export const MARKDOWN_EXTS = new Set(["md", "markdown", "mdx"]);
 export const DOCX_EXTS = new Set(["docx", "docm", "dotx", "dotm"]);
 /** Zip-based PowerPoint decks rendered slide-by-slide; legacy .ppt stays text. */
 export const PPTX_EXTS = new Set(["pptx", "pptm", "ppsx", "potx"]);
+/** Spreadsheets parsed in the webview and rendered as a table. */
+export const SPREADSHEET_EXTS = new Set([
+  "xlsx",
+  "xlsm",
+  "xlsb",
+  "xls",
+  "ods",
+]);
 /** Office packages whose text the service extracts with 7-Zip. */
 export const OFFICE_TEXT_EXTS = new Set(["docx", "docm", "dotx", "dotm"]);

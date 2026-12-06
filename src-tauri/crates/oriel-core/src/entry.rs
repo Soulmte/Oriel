@@ -67,11 +67,18 @@ const SYSTEM_NAMES: [&str; 12] = [
 ];
 
 pub fn is_hidden_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+    // Every enumerated entry passes through here, so avoid a lower-case
+    // allocation per file. These comparisons are already ASCII-insensitive.
     name.starts_with('.')
-        || lower.starts_with("ntuser.dat")
-        || lower.starts_with("$windows.")
-        || SYSTEM_NAMES.contains(&lower.as_str())
+        || name
+            .get(..10)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ntuser.dat"))
+        || name
+            .get(..9)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("$windows."))
+        || SYSTEM_NAMES
+            .iter()
+            .any(|known| name.eq_ignore_ascii_case(known))
 }
 
 fn is_dir(attributes: u32) -> bool {

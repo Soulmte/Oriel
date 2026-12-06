@@ -13,7 +13,7 @@ export const SEGMENT_TRACK =
  * not mix pill buttons, ghost text and tinted fills.
  */
 const SETTINGS_BUTTON_BASE =
-  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[12.5px] font-medium outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-mac-blue/60 disabled:pointer-events-none disabled:opacity-45";
+  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[6px] px-3 text-[12.5px] font-medium outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-mac-blue/60 disabled:pointer-events-none disabled:opacity-45";
 
 export const SETTINGS_BUTTON = `${SETTINGS_BUTTON_BASE} border border-black/[0.12] bg-[#f7f7f9] text-mac-text/90 shadow-[0_0.5px_1.5px_rgba(0,0,0,0.06)] hover:bg-[#f0f0f3] active:bg-[#e6e6ea] dark:border-white/[0.12] dark:bg-white/[0.09] dark:hover:bg-white/[0.15] dark:active:bg-white/[0.06]`;
 

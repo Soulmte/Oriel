@@ -33,9 +33,12 @@ import {
   MAX_PREVIEW_CHARS,
   OFFICE_TEXT_EXTS,
   PPTX_EXTS,
+  SPREADSHEET_EXTS,
   VIDEO_EXTENSIONS,
 } from "../lib/previewFormats";
 import { fitPptxStage, PPTX_MAX_BYTES, PPTX_RENDER_WIDTH, type PptxViewer } from "../lib/pptxPreview";
+import { tagsForPath } from "../lib/tags";
+import { SpreadsheetPreview } from "./SpreadsheetPreview";
 
 /** Entries listed under 内容 / 归档内容. */
 const CHILD_LIMIT = 10;
@@ -61,6 +64,45 @@ function readWidth(): number {
   } catch {
     return 300;
   }
+}
+
+/** The tags shared by every selected path, with a click-to-edit row. */
+function TagInfoRow({ paths }: { paths: string[] }) {
+  const definitions = useExplorer((state) => state.tagDefinitions);
+  const assignments = useExplorer((state) => state.tagAssignments);
+  const common = definitions.filter(
+    (tag) =>
+      paths.length > 0 &&
+      paths.every((path) =>
+        tagsForPath(assignments, path).includes(tag.id),
+      ),
+  );
+
+  return (
+    <div className="flex items-start gap-3 py-1.5">
+      <span className="shrink-0 pt-px text-[11px] text-mac-muted">标签</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1 text-right text-[11px]">
+        {common.length === 0 ? (
+          <span className="text-mac-muted">无</span>
+        ) : (
+          common.map((tag) => (
+            <span
+              key={tag.id}
+              className="inline-flex items-center gap-1 rounded-full bg-black/[0.055] px-1.5 py-0.5 dark:bg-white/[0.09]"
+            >
+              <span
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: tag.color }}
+              />
+              <span className="max-w-[120px] truncate text-mac-text/85">
+                {tag.name}
+              </span>
+            </span>
+          ))
+        )}
+      </div>
+    </div>
+  );
 }
 
 function formatDuration(seconds: number): string {
@@ -121,6 +163,8 @@ export function PreviewPanel() {
   const selected = useExplorer((state) => state.selected);
   const entries = useExplorer((state) => state.entries);
   const results = useExplorer((state) => state.results);
+  const tagResults = useExplorer((state) => state.tagResults);
+  const tagFilter = useExplorer((state) => state.tagFilter);
   const query = useExplorer((state) => state.query);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
   const setPreviewOpen = useExplorer((state) => state.setPreviewOpen);
@@ -172,8 +216,13 @@ export function PreviewPanel() {
   const pptxViewerRef = useRef<PptxViewer | null>(null);
 
   const sourceEntries = useMemo(
-    () => (query.trim() && results ? results : entries),
-    [entries, results, query],
+    () =>
+      query.trim() && results
+        ? results
+        : tagFilter.length > 0
+          ? tagResults ?? []
+          : entries,
+    [entries, results, query, tagFilter, tagResults],
   );
 
   const selectedEntries = useMemo(() => {
@@ -199,6 +248,7 @@ export function PreviewPanel() {
   const isDirectory = entry?.kind === "directory";
   const isDocx = DOCX_EXTS.has(entryExt);
   const isPptx = PPTX_EXTS.has(entryExt);
+  const isSpreadsheet = SPREADSHEET_EXTS.has(entryExt);
   const pptxTooLarge = isPptx && (entry?.size ?? 0) > PPTX_MAX_BYTES;
   const isVideo = VIDEO_EXTENSIONS.has(entryExt);
   const isAudio = AUDIO_EXTENSIONS.has(entryExt);
@@ -207,7 +257,11 @@ export function PreviewPanel() {
   // SVG is rendered by the browser itself, no rasterising needed.
   const isSvg = entryExt === "svg";
   const skipText =
-    !entry || isDirectory || isPptx || BINARY_EXTENSIONS.has(entryExt);
+    !entry ||
+    isDirectory ||
+    isPptx ||
+    isSpreadsheet ||
+    BINARY_EXTENSIONS.has(entryExt);
 
   const dirSize = useExplorer((state) =>
     entryPath ? state.folderSizes[entryPath] : undefined,
@@ -695,6 +749,7 @@ export function PreviewPanel() {
                   value={`${totals.missing} 项不在当前列表中，未计入统计`}
                 />
               )}
+              <TagInfoRow paths={selected} />
             </div>
 
             <div className="mt-3">
@@ -891,6 +946,14 @@ export function PreviewPanel() {
                     双击用默认应用打开
                   </span>
                 </div>
+              ) : isSpreadsheet && entry ? (
+                <div className="h-[200px] w-full overflow-hidden rounded-md border border-mac-line bg-mac-surface shadow-sm">
+                  <SpreadsheetPreview
+                    path={entry.path}
+                    size={entry.size}
+                    compact
+                  />
+                </div>
               ) : textLoading ? (
                 <div className="flex h-[160px] w-full items-center justify-center rounded-md border border-mac-line bg-white/60 text-[11.5px] text-mac-muted dark:bg-white/[0.04]">
                   正在读取内容…
@@ -962,6 +1025,7 @@ export function PreviewPanel() {
                 }
               />
               <InfoRow label="种类" value={fileKindLabel(entry)} />
+              <TagInfoRow paths={[entry.path]} />
               {isDirectory && dirSize && (
                 <InfoRow
                   label="包含"

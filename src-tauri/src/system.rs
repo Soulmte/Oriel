@@ -1064,6 +1064,11 @@ pub fn shutdown(_app: &AppHandle) {
 
 pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
+        // Only the main window owns the tray/service lifetime. Secondary
+        // windows are ordinary extras: closing one must really close it.
+        if window.label() != "main" {
+            return;
+        }
         let app = window.app_handle();
         let minimize = app
             .try_state::<CloseBehavior>()

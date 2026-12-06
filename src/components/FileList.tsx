@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { EntryDto, SortKey } from "@oriel/shared";
 import { ChevronDown, ChevronUp, Check } from "lucide-react";
 import { clsx } from "clsx";
@@ -22,19 +22,24 @@ import {
 import { DENSITY_ROW_HEIGHT } from "../lib/appearance";
 import { isArchivePath } from "../lib/archivePath";
 import { dragKind, getDraggedPaths, setDragPayload } from "../lib/dnd";
+import { tagsForPath } from "../lib/tags";
 import { isTauri } from "../lib/window";
 import { useNativeDrag } from "../lib/nativeDrag";
 import { FileIcon } from "../lib/fileIcons";
 import { InlineRenameInput } from "./InlineRenameInput";
+import { TagChips } from "./TagChips";
+
+const TAG_COLUMN_WIDTH = 160;
 
 const COLUMNS: Array<{
-  key: "name" | "date" | "ago" | "size" | "kind";
+  key: "name" | "tags" | "date" | "ago" | "size" | "kind";
   label: string;
   className: string;
   /** Sorting"多久前" sorts by the date it is derived from. */
-  sort: SortKey;
+  sort?: SortKey;
 }> = [
   { key: "name", label: "名称", className: "", sort: "name" },
+  { key: "tags", label: "标签", className: "" },
   { key: "ago", label: "多久前", className: "", sort: "date" },
   { key: "date", label: "修改日期", className: "", sort: "date" },
   { key: "size", label: "大小", className: "text-right", sort: "size" },
@@ -42,6 +47,61 @@ const COLUMNS: Array<{
 ];
 
 const DEFAULT_ROW_HEIGHT = 28;
+
+type ResizableColumn = ListColumnKey;
+type ColumnWidths = Record<ResizableColumn, number>;
+const COLUMN_WIDTH_KEY = "oriel:pref-list-column-widths";
+const DEFAULT_COLUMN_WIDTHS: ColumnWidths = {
+  ago: 86,
+  date: 130,
+  size: 78,
+  kind: 110,
+};
+const COLUMN_MIN_WIDTH = 56;
+const COLUMN_MAX_WIDTH = 360;
+
+function clampColumnWidth(value: number): number {
+  return Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, Math.round(value)));
+}
+
+function readColumnWidths(): ColumnWidths {
+  try {
+    const raw = localStorage.getItem(COLUMN_WIDTH_KEY);
+    if (!raw) return { ...DEFAULT_COLUMN_WIDTHS };
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_COLUMN_WIDTHS };
+    const value = parsed as Partial<Record<ResizableColumn, unknown>>;
+    return {
+      ago:
+        typeof value.ago === "number"
+          ? clampColumnWidth(value.ago)
+          : DEFAULT_COLUMN_WIDTHS.ago,
+      date:
+        typeof value.date === "number"
+          ? clampColumnWidth(value.date)
+          : DEFAULT_COLUMN_WIDTHS.date,
+      size:
+        typeof value.size === "number"
+          ? clampColumnWidth(value.size)
+          : DEFAULT_COLUMN_WIDTHS.size,
+      kind:
+        typeof value.kind === "number"
+          ? clampColumnWidth(value.kind)
+          : DEFAULT_COLUMN_WIDTHS.kind,
+    };
+  } catch {
+    return { ...DEFAULT_COLUMN_WIDTHS };
+  }
+}
+
+function writeColumnWidths(widths: ColumnWidths): void {
+  try {
+    localStorage.setItem(COLUMN_WIDTH_KEY, JSON.stringify(widths));
+  } catch {
+    // Storage is best effort.
+  }
+}
+
 /**
  * Column set from the measured width plus the user's column choices. Width
  * still wins: a narrow window drops date/kind so the name never collapses.
@@ -49,25 +109,48 @@ const DEFAULT_ROW_HEIGHT = 28;
 function columnsFor(
   width: number,
   visible: ListColumnKey[],
+  widths: ColumnWidths,
+  hasTags: boolean,
 ): {
   template: string;
+  tags: boolean;
   ago: boolean;
   date: boolean;
   size: boolean;
   kind: boolean;
 } {
+  const tags = hasTags && width >= 520;
   const ago = width >= 520 && visible.includes("ago");
   const date = width >= 700 && visible.includes("date");
   const size = visible.includes("size");
   const kind = width >= 860 && visible.includes("kind");
 
-  const parts = ["minmax(150px, 1fr)"];
-  if (ago) parts.push("86px");
-  if (date) parts.push("130px");
-  if (size) parts.push("78px");
-  if (kind) parts.push("minmax(70px, 110px)");
+  // A user can drag one column very wide, then shrink the window. Scale the
+  // optional columns down together so the shared template never outgrows the
+  // header and the rows stay aligned.
+  const shown: ResizableColumn[] = [];
+  if (ago) shown.push("ago");
+  if (date) shown.push("date");
+  if (size) shown.push("size");
+  if (kind) shown.push("kind");
+  const total = shown.reduce((sum, key) => sum + widths[key], 0);
+  const budget = Math.max(
+    shown.length * COLUMN_MIN_WIDTH,
+    width - 150 - 8,
+  );
+  const factor =
+    width > 0 && total + 150 > width ? Math.min(1, budget / total) : 1;
+  const widthOf = (key: ResizableColumn) =>
+    Math.max(COLUMN_MIN_WIDTH, Math.round(widths[key] * factor));
 
-  return { template: parts.join(" "), ago, date, size, kind };
+  const parts = ["minmax(150px, 1fr)"];
+  if (tags) parts.push(`${TAG_COLUMN_WIDTH}px`);
+  if (ago) parts.push(`${widthOf("ago")}px`);
+  if (date) parts.push(`${widthOf("date")}px`);
+  if (size) parts.push(`${widthOf("size")}px`);
+  if (kind) parts.push(`${widthOf("kind")}px`);
+
+  return { template: parts.join(" "), tags, ago, date, size, kind };
 }
 
 /**
@@ -107,6 +190,7 @@ function ListRow({
   isSelected,
   showExtensions,
   template,
+  showTags,
   showDate,
   showAgo,
   showSize,
@@ -117,6 +201,7 @@ function ListRow({
   isSelected: boolean;
   showExtensions: boolean;
   template: string;
+  showTags: boolean;
   showDate: boolean;
   showAgo: boolean;
   showSize: boolean;
@@ -248,11 +333,20 @@ function ListRow({
             className="min-w-0 flex-1 rounded-[4px] border border-mac-blue bg-white px-1 py-[1px] text-[12.5px] text-black outline-none"
           />
         ) : (
-          <span className="truncate" title={entry.name}>
+          <span className="min-w-0 flex-1 truncate" title={entry.name}>
             {displayName(entry, showExtensions)}
           </span>
         )}
       </div>
+      {showTags && (
+        <div className="min-w-0 px-1">
+          <TagChips
+            path={entry.path}
+            max={2}
+            selected={isSelected && !active}
+          />
+        </div>
+      )}
       {showAgo && (
         <div
           className={clsx(
@@ -310,6 +404,7 @@ export function FileList({
 }) {
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
+  const foldersFirst = useExplorer((state) => state.foldersFirst);
   const path = useExplorer((state) => state.path);
   const setSort = useExplorer((state) => state.setSort);
   const selected = useExplorer((state) => state.selected);
@@ -321,10 +416,88 @@ export function FileList({
   const groupKey = useExplorer((state) => state.groupKey);
   const showExtensions = useExplorer((state) => state.appearance.showExtensions);
   const listColumns = useExplorer((state) => state.listColumns);
+  const tagAssignments = useExplorer((state) => state.tagAssignments);
   const density = useExplorer((state) => state.appearance.density);
   const rememberedScroll = useExplorer((state) => state.pendingScrollTop);
   const rememberScrollTop = useExplorer((state) => state.rememberScrollTop);
   const [containerWidth, setContainerWidth] = useState(0);
+  const [columnWidths, setColumnWidths] = useState<ColumnWidths>(readColumnWidths);
+  const widthsRef = useRef(columnWidths);
+  const resizeRef = useRef<{
+    key: ResizableColumn;
+    startX: number;
+    startWidth: number;
+    lastWidth: number;
+  } | null>(null);
+  widthsRef.current = columnWidths;
+
+  const startColumnResize = (
+    event: React.PointerEvent<HTMLSpanElement>,
+    key: ResizableColumn,
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resizeRef.current = {
+      key,
+      startX: event.clientX,
+      startWidth: widthsRef.current[key],
+      lastWidth: widthsRef.current[key],
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer already released: the resize ends on the next move.
+    }
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  };
+
+  const moveColumnResize = (event: React.PointerEvent<HTMLSpanElement>) => {
+    const resize = resizeRef.current;
+    if (!resize) return;
+    const next = clampColumnWidth(
+      resize.startWidth + (event.clientX - resize.startX),
+    );
+    resize.lastWidth = next;
+    setColumnWidths((previous) =>
+      previous[resize.key] === next
+        ? previous
+        : { ...previous, [resize.key]: next },
+    );
+  };
+
+  const endColumnResize = (event: React.PointerEvent<HTMLSpanElement>) => {
+    const resize = resizeRef.current;
+    if (!resize) return;
+    resizeRef.current = null;
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+    } catch {
+      // Ignore: the pointer was already released.
+    }
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    writeColumnWidths({
+      ...widthsRef.current,
+      [resize.key]: resize.lastWidth,
+    });
+  };
+
+  const resetColumnWidth = (key: ResizableColumn) => {
+    const next = { ...widthsRef.current, [key]: DEFAULT_COLUMN_WIDTHS[key] };
+    setColumnWidths(next);
+    writeColumnWidths(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, []);
 
   const ROW_HEIGHT = DENSITY_ROW_HEIGHT[density] ?? DEFAULT_ROW_HEIGHT;
 
@@ -332,8 +505,8 @@ export function FileList({
     () =>
       preserveOrder
         ? entries
-        : sortEntriesCached(entries, sortKey, sortDir),
-    [entries, preserveOrder, sortKey, sortDir],
+        : sortEntriesCached(entries, sortKey, sortDir, foldersFirst),
+    [entries, preserveOrder, sortKey, sortDir, foldersFirst],
   );
 
   type Row =
@@ -361,8 +534,21 @@ export function FileList({
   }, [list, groupKey, preserveOrder]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
+  const hasTags = useMemo(
+    () =>
+      list.some(
+        (entry) => tagsForPath(tagAssignments, entry.path).length > 0,
+      ),
+    [list, tagAssignments],
+  );
+
   const virtual = useVirtualRows({ count: rowModel.length, rowHeight: ROW_HEIGHT });
-  const columns = columnsFor(containerWidth, listColumns);
+  const columns = columnsFor(
+    containerWidth,
+    listColumns,
+    columnWidths,
+    hasTags,
+  );
   const { ref, onScroll, first, last, rows } = virtual;
 
   const getSelection = useCallback(() => useExplorer.getState().selected, []);
@@ -445,29 +631,63 @@ export function FileList({
         {COLUMNS.filter(
           (column) =>
             column.key === "name" ||
+            (column.key === "tags" && columns.tags) ||
             (column.key === "ago" && columns.ago) ||
             (column.key === "date" && columns.date) ||
             (column.key === "size" && columns.size) ||
             (column.key === "kind" && columns.kind),
         ).map((column) => (
-          <button
+          <div
             key={column.key}
-            type="button"
-            onClick={() => setSort(column.sort)}
             className={clsx(
-              "flex items-center gap-1 px-1 text-left transition-colors hover:text-mac-text",
-              column.className,
+              "relative flex min-w-0 items-center",
               column.className === "text-right" && "justify-end",
             )}
           >
-            <span>{column.label}</span>
-            {sortKey === column.sort &&
-              (sortDir === "asc" ? (
-                <ChevronUp className="size-3" />
-              ) : (
-                <ChevronDown className="size-3" />
-              ))}
-          </button>
+            {column.sort ? (
+              <button
+                type="button"
+                onClick={() => setSort(column.sort!)}
+                className={clsx(
+                  "flex min-w-0 flex-1 items-center gap-1 px-1 text-left transition-colors hover:text-mac-text",
+                  column.className,
+                  column.className === "text-right" && "justify-end",
+                )}
+              >
+                <span>{column.label}</span>
+                {sortKey === column.sort &&
+                  (sortDir === "asc" ? (
+                    <ChevronUp className="size-3" />
+                  ) : (
+                    <ChevronDown className="size-3" />
+                  ))}
+              </button>
+            ) : (
+              <span className="min-w-0 flex-1 truncate px-1">
+                {column.label}
+              </span>
+            )}
+            {column.key !== "name" && column.key !== "tags" && (
+              <span
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={`调整${column.label}列宽`}
+                title="拖动调整列宽，双击恢复默认"
+                onPointerDown={(event) =>
+                  startColumnResize(event, column.key as ResizableColumn)
+                }
+                onPointerMove={moveColumnResize}
+                onPointerUp={endColumnResize}
+                onPointerCancel={endColumnResize}
+                onDoubleClick={() =>
+                  resetColumnWidth(column.key as ResizableColumn)
+                }
+                className="group/resize absolute -right-1.5 top-0 z-10 flex h-full w-3 cursor-col-resize items-stretch justify-center"
+              >
+                <span className="w-px bg-transparent transition-colors group-hover/resize:bg-mac-blue/55" />
+              </span>
+            )}
+          </div>
         ))}
       </div>
 
@@ -518,6 +738,7 @@ export function FileList({
                 isSelected={selectedSet.has(row.entry.path)}
                 showExtensions={showExtensions}
                 template={columns.template}
+                showTags={columns.tags}
                 showDate={columns.date}
                 showAgo={columns.ago}
                 showSize={columns.size}

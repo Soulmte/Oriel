@@ -12,6 +12,7 @@
 const API_BASE = process.env.API_BASE || "http://127.0.0.1:8787";
 /** Matches the app's streaming limit; override with BENCH_LIMIT for tests. */
 const LIMIT = process.env.BENCH_LIMIT || "20000";
+const SCOPE = process.env.BENCH_SCOPE || "folder";
 const [root, ...extraQueries] = process.argv.slice(2);
 
 if (!root) {
@@ -25,7 +26,7 @@ function streamUrl(query) {
   const params = new URLSearchParams({
     path: root,
     q: query,
-    scope: "folder",
+    scope: SCOPE,
     showHidden: "false",
     limit: LIMIT,
   });
@@ -118,6 +119,7 @@ const median = (values) => {
 
 console.log(`root: ${root}`);
 console.log(`api:  ${API_BASE}`);
+console.log(`scope: ${SCOPE}`);
 console.log("");
 
 for (const query of queries) {

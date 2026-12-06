@@ -10,3 +10,7 @@ windows.workspace = true
 png = "0.17"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff"] }
+sha2 = "0.10"
+rayon = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+notify = "8"

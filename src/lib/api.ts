@@ -39,6 +39,64 @@ const API_TOKEN = ((import.meta.env.VITE_API_TOKEN as string | undefined) ?? "")
 export const API_BASE_URL = BASE_URL;
 
 /** File/folder access control, as shown by the properties sheet. */
+export interface DuplicateFileDto {
+  path: string;
+  name: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface DuplicateGroupDto {
+  hash: string;
+  size: number;
+  files: DuplicateFileDto[];
+}
+
+export interface DuplicateReportDto {
+  groups: DuplicateGroupDto[];
+  scanned: number;
+  candidates: number;
+  truncated: boolean;
+}
+
+/** One application returned by the Windows per-extension handler list. */
+export interface OpenWithAppDto {
+  /** Handler identity; passed back verbatim when invoking it. */
+  id: string;
+  name: string;
+  /** Icon source path (usually an executable), if the shell reported one. */
+  icon: string | null;
+  recommended: boolean;
+}
+
+/** One volume in the persistent name-search index. */
+export interface SearchIndexVolumeDto {
+  root: string;
+  state: "missing" | "building" | "ready" | "error";
+  scanned: number;
+  indexed: number;
+  updatedMs: number;
+  error: string | null;
+  watching?: boolean;
+}
+
+export interface SearchIndexReportDto {
+  volumes: SearchIndexVolumeDto[];
+}
+
+export interface ImageBedUploadPayload {
+  provider: "github" | "gitee";
+  token: string;
+  owner: string;
+  repo: string;
+  branch: string;
+  pathPrefix: string;
+  cdnBase: string;
+  filename: string;
+  mime: string;
+  contentBase64: string;
+}
+
 export interface AclEntryDto {
   trustee: string;
   allow: boolean;
@@ -156,6 +214,20 @@ export const api = {
   /** Processes holding a handle on a file (Windows Restart Manager). */
   locks: (path: string) =>
     request<LockListResponse>(`/system/locks${query({ path })}`),
+
+  /** Duplicate files under one or more roots, grouped by content hash. */
+  findDuplicates: (roots: string[]) =>
+    post<DuplicateReportDto>("/system/duplicates", { roots }),
+
+  /** Persistent name-index state for whole-volume searches. */
+  indexStatus: () => request<SearchIndexReportDto>("/search/index/status"),
+
+  /** Starts a background build for one root, or for every fixed drive. */
+  buildIndex: (root?: string) =>
+    post<SearchIndexReportDto>(
+      "/search/index/build",
+      root ? { root } : { all: true },
+    ),
 
   /** Detailed cleanup analysis for one drive (categories, folders, big files). */
   cleanup: (drive = "C") =>
@@ -339,12 +411,67 @@ export const api = {
     policy: ConflictPolicy = "skip",
   ) => post<{ extracted: string[] }>("/archive/extract", { path, target, policy }),
 
-  createArchive: (sources: string[], target: string, name: string) =>
-    post<{ path: string }>("/archive/create", { sources, target, name }),
+  createArchive: (
+    sources: string[],
+    target: string,
+    name: string,
+    options: {
+      format?: "zip" | "7z" | "tar" | "rar";
+      password?: string;
+      encryptNames?: boolean;
+    } = {},
+  ) =>
+    post<{ path: string }>("/archive/create", {
+      sources,
+      target,
+      name,
+      format: options.format ?? "zip",
+      password: options.password ?? "",
+      encryptNames: options.encryptNames ?? false,
+    }),
+
+  archiveDelete: (paths: string[], password = "") =>
+    post<{ removed: number }>("/archive/delete", { paths, password }),
+
+  archiveAdd: (target: string, sources: string[], password = "") =>
+    post<{ added: number }>("/archive/add", { target, sources, password }),
 
   openPath: (path: string) => post<{ ok: true }>("/fs/open", { path }),
 
   reveal: (path: string) => post<{ ok: true }>("/fs/reveal", { path }),
+
+  createShortcut: (path: string) =>
+    post<{ path: string }>("/fs/shortcut", { path }),
+
+  setReadonly: (paths: string[], readonly: boolean) =>
+    post<{ changed: number }>("/fs/readonly", { paths, readonly }),
+
+  /** Uploads one image to the configured GitHub/Gitee repository. */
+  uploadImage: (payload: ImageBedUploadPayload) =>
+    post<{ url: string; path: string; provider: "github" | "gitee" }>(
+      "/imagebed/upload",
+      payload,
+    ),
+
+  /** Applications registered for the file's extension. */
+  openWithApps: (path: string) =>
+    request<OpenWithAppDto[]>(`/fs/open-with/apps${query({ path })}`),
+
+  /** `handler` opens a specific app; omit it for the system picker. */
+  openWith: (path: string, handler?: string) =>
+    post<{ ok: true }>("/fs/open-with", {
+      path,
+      ...(handler ? { handler } : {}),
+    }),
+
+  share: (path: string) =>
+    post<{ ok: true; verb: "share" | "properties" }>("/fs/share", { path }),
+
+  sendToItems: () =>
+    request<Array<{ name: string; path: string }>>("/fs/send-to"),
+
+  sendTo: (target: string, paths: string[]) =>
+    post<{ ok: true }>("/fs/send-to", { target, paths }),
 
   downloadUrl: (path: string) => `${BASE_URL}/api/fs/download${query({ path })}`,
 

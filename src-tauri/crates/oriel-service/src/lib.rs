@@ -13,6 +13,7 @@ pub mod update;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -99,6 +100,10 @@ pub fn router(state: AppState) -> Router {
             post(routes::system::app_leftovers),
         )
         .route("/api/system/apps/clean", post(routes::system::app_clean))
+        .route(
+            "/api/system/duplicates",
+            post(routes::extra::find_duplicates),
+        )
         .route("/api/fs/list", get(routes::fs::list))
         .route("/api/fs/stat", get(routes::fs::stat))
         .route("/api/fs/entries", post(routes::fs::entries))
@@ -136,12 +141,33 @@ pub fn router(state: AppState) -> Router {
         .route("/api/fs/tasks/{id}/retry", post(routes::write::retry_task))
         .route("/api/fs/open", post(routes::write::open))
         .route("/api/fs/reveal", post(routes::write::reveal))
+        .route("/api/fs/shortcut", post(routes::write::create_shortcut))
+        .route("/api/fs/readonly", post(routes::write::set_readonly))
+        .route("/api/fs/open-with", post(routes::write::open_with))
+        .route("/api/search/index/status", get(routes::fs::index_status))
+        .route("/api/search/index/build", post(routes::fs::index_build))
+        .route(
+            "/api/fs/open-with/apps",
+            get(routes::write::open_with_apps),
+        )
+        .route("/api/fs/share", post(routes::write::share))
+        .route(
+            "/api/fs/send-to",
+            get(routes::write::send_to_items).post(routes::write::send_to),
+        )
         .route("/api/recycle", get(routes::extra::recycle_list))
         .route("/api/recycle/restore", post(routes::extra::recycle_restore))
         .route("/api/recycle/purge", post(routes::extra::recycle_purge))
         .route("/api/recycle/empty", post(routes::extra::recycle_empty))
         .route("/api/archive/extract", post(routes::extra::extract_archive))
         .route("/api/archive/create", post(routes::extra::create_archive))
+        .route("/api/archive/delete", post(routes::extra::delete_archive))
+        .route("/api/archive/add", post(routes::extra::add_archive))
+        .route(
+            "/api/imagebed/upload",
+            post(routes::imagebed::upload)
+                .layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
+        )
         .route("/api/app/update", get(routes::extra::update_check))
         .route("/api/app/update/download", post(routes::extra::update_download))
         .route("/api/events", get(routes::fs::events))

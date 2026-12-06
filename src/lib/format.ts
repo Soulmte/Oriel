@@ -244,8 +244,9 @@ export function compareEntriesForSort(
   b: EntryDto,
   key: SortKey,
   direction: SortDirection,
+  foldersFirst = true,
 ): number {
-  if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
+  if (foldersFirst && a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
   const factor = direction === "asc" ? 1 : -1;
 
   switch (key) {
@@ -268,8 +269,11 @@ export function sortEntries(
   entries: EntryDto[],
   key: SortKey,
   direction: SortDirection,
+  foldersFirst = true,
 ): EntryDto[] {
-  return [...entries].sort((a, b) => compareEntriesForSort(a, b, key, direction));
+  return [...entries].sort((a, b) =>
+    compareEntriesForSort(a, b, key, direction, foldersFirst),
+  );
 }
 
 /**
@@ -283,6 +287,7 @@ export function sortEntriesCached(
   entries: EntryDto[],
   key: SortKey,
   direction: SortDirection,
+  foldersFirst = true,
 ): EntryDto[] {
   let byKey = sortCache.get(entries);
   if (!byKey) {
@@ -290,11 +295,11 @@ export function sortEntriesCached(
     sortCache.set(entries, byKey);
   }
 
-  const cacheKey = `${key}:${direction}`;
+  const cacheKey = `${key}:${direction}:${foldersFirst ? "dirs" : "mixed"}`;
   const hit = byKey.get(cacheKey);
   if (hit) return hit;
 
-  const sorted = sortEntries(entries, key, direction);
+  const sorted = sortEntries(entries, key, direction, foldersFirst);
   byKey.set(cacheKey, sorted);
   return sorted;
 }

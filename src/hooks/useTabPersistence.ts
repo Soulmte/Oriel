@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { TABS_KEY, useExplorer } from "../store/explorer";
+import { isSecondaryWindow } from "../lib/window";
 
 /**
  * Remembers the open tab paths so the next launch can restore them. History,
@@ -15,6 +16,9 @@ export function useTabPersistence(): void {
   useEffect(() => {
     // Do not touch storage before init has read the previous session.
     if (!tabsReady) return;
+    // Secondary windows are independent scratch views; never let them replace
+    // the tab strip the main window will restore next launch.
+    if (isSecondaryWindow()) return;
     try {
       if (!restoreTabs || tabs.length === 0) {
         localStorage.removeItem(TABS_KEY);

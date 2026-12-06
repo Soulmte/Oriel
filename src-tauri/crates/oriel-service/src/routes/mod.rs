@@ -1,5 +1,6 @@
 pub mod extra;
 pub mod fs;
+pub mod imagebed;
 pub mod system;
 pub mod write;
 

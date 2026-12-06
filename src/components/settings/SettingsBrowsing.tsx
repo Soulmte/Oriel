@@ -1,5 +1,10 @@
 import { ToggleButton, ToggleButtonGroup } from "@heroui/react";
-import { SFListBullet, SFSquareGrid2x2 } from "sf-symbols-lib/dualtone";
+import {
+  SFListBullet,
+  SFPhotoOnRectangle,
+  SFRectangleStack,
+  SFSquareGrid2x2,
+} from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../../store/explorer";
 import type { ListColumnKey } from "../../store/explorer";
 import {
@@ -23,20 +28,12 @@ export function SettingsBrowsing() {
   const setView = useExplorer((state) => state.setView);
   const showHidden = useExplorer((state) => state.showHidden);
   const setShowHidden = useExplorer((state) => state.setShowHidden);
-  const startLocation = useExplorer((state) => state.startLocation);
-  const setStartLocation = useExplorer((state) => state.setStartLocation);
-  const restoreTabs = useExplorer((state) => state.restoreTabs);
-  const setRestoreTabs = useExplorer((state) => state.setRestoreTabs);
   const showExtensions = useExplorer((state) => state.appearance.showExtensions);
   const setAppearance = useExplorer((state) => state.setAppearance);
   const showThumbnails = useExplorer((state) => state.showThumbnails);
   const setShowThumbnails = useExplorer((state) => state.setShowThumbnails);
-  const singleClickOpen = useExplorer((state) => state.singleClickOpen);
-  const setSingleClickOpen = useExplorer((state) => state.setSingleClickOpen);
-  const selectionBar = useExplorer((state) => state.selectionBar);
-  const setSelectionBar = useExplorer((state) => state.setSelectionBar);
-  const sidebarFavorites = useExplorer((state) => state.sidebarFavorites);
-  const setSidebarFavorites = useExplorer((state) => state.setSidebarFavorites);
+  const foldersFirst = useExplorer((state) => state.foldersFirst);
+  const setFoldersFirst = useExplorer((state) => state.setFoldersFirst);
   const listColumns = useExplorer((state) => state.listColumns);
   const setListColumns = useExplorer((state) => state.setListColumns);
 
@@ -44,7 +41,7 @@ export function SettingsBrowsing() {
     <>
       <SettingsPageHeader
         title="浏览"
-        detail="列表、隐藏项与启动位置的默认行为"
+        detail="列表的显示方式与文件视图默认值"
       />
 
       <SettingsSection title="显示">
@@ -80,16 +77,13 @@ export function SettingsBrowsing() {
             onChange={setShowThumbnails}
           />
         </SettingsRow>
+      </SettingsSection>
 
-        <SettingsRow title="侧边栏显示「收藏」" detail="个人、桌面、下载等常用位置">
-          <SettingsSwitch
-            label="侧边栏收藏"
-            selected={sidebarFavorites}
-            onChange={setSidebarFavorites}
-          />
-        </SettingsRow>
-
-        <SettingsRow title="默认视图" detail="新窗口和切换视图时使用的布局">
+      <SettingsSection title="视图">
+        <SettingsRow
+          title="默认视图"
+          detail="新窗口和切换视图时使用的布局；分栏与画廊仅在单窗格视图可用"
+        >
           <ToggleButtonGroup
             aria-label="默认视图"
             selectionMode="single"
@@ -97,7 +91,14 @@ export function SettingsBrowsing() {
             selectedKeys={[view]}
             onSelectionChange={(keys) => {
               const next = Array.from(keys)[0];
-              if (next === "grid" || next === "list") setView(next);
+              if (
+                next === "grid" ||
+                next === "list" ||
+                next === "column" ||
+                next === "gallery"
+              ) {
+                setView(next);
+              }
             }}
             size="sm"
             className={SEGMENT_TRACK}
@@ -110,7 +111,26 @@ export function SettingsBrowsing() {
               <SFListBullet size={14} />
               列表
             </ToggleButton>
+            <ToggleButton id="column" className={SEGMENT_CLASS}>
+              <SFRectangleStack size={14} />
+              分栏
+            </ToggleButton>
+            <ToggleButton id="gallery" className={SEGMENT_CLASS}>
+              <SFPhotoOnRectangle size={14} />
+              画廊
+            </ToggleButton>
           </ToggleButtonGroup>
+        </SettingsRow>
+
+        <SettingsRow
+          title="文件夹置顶"
+          detail="排序时始终把文件夹排在文件前面"
+        >
+          <SettingsSwitch
+            label="文件夹置顶"
+            selected={foldersFirst}
+            onChange={setFoldersFirst}
+          />
         </SettingsRow>
 
         <SettingsRow title="列表显示的列" detail="名称列始终显示">
@@ -139,68 +159,6 @@ export function SettingsBrowsing() {
               );
             })}
           </div>
-        </SettingsRow>
-      </SettingsSection>
-
-      <SettingsSection title="操作">
-        <SettingsRow
-          title="单击打开"
-          detail="点一下就直接打开项目，按住 Ctrl / Shift 仍可多选"
-        >
-          <SettingsSwitch
-            label="单击打开"
-            selected={singleClickOpen}
-            onChange={setSingleClickOpen}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          title="选中时在状态栏显示操作"
-          detail="选中项目时在窗口底部状态栏内显示常用操作，不必每次都右键"
-        >
-          <SettingsSwitch
-            label="选中时在状态栏显示操作"
-            selected={selectionBar}
-            onChange={setSelectionBar}
-          />
-        </SettingsRow>
-
-        <SettingsRow title="启动位置" detail="下次打开窗口时先显示哪个位置">
-          <ToggleButtonGroup
-            aria-label="启动位置"
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[startLocation]}
-            onSelectionChange={(keys) => {
-              const next = Array.from(keys)[0];
-              if (next === "last" || next === "home" || next === "start") {
-                setStartLocation(next);
-              }
-            }}
-            size="sm"
-            className={SEGMENT_TRACK}
-          >
-            <ToggleButton id="last" className={SEGMENT_CLASS}>
-              上次位置
-            </ToggleButton>
-            <ToggleButton id="start" className={SEGMENT_CLASS}>
-              首页
-            </ToggleButton>
-            <ToggleButton id="home" className={SEGMENT_CLASS}>
-              个人文件夹
-            </ToggleButton>
-          </ToggleButtonGroup>
-        </SettingsRow>
-
-        <SettingsRow
-          title="恢复上次的标签页"
-          detail="启动位置为「上次位置」时，重新打开上次所有的标签页"
-        >
-          <SettingsSwitch
-            label="恢复上次的标签页"
-            selected={restoreTabs}
-            onChange={setRestoreTabs}
-          />
         </SettingsRow>
       </SettingsSection>
     </>

@@ -32,7 +32,9 @@ import {
   SFLine3Horizontal,
   SFLine3HorizontalDecrease,
   SFListBullet,
+  SFPhotoOnRectangle,
   SFPlusSquare,
+  SFRectangleStack,
   SFRectangleStackFill,
   SFScissors,
   SFSliderHorizontal3,
@@ -47,6 +49,7 @@ import { Loader2, ShieldCheck, SquareTerminal } from "lucide-react";
 import { FormatIcon } from "../lib/fileIcons";
 import { NEW_FILE_TYPES } from "../lib/newFileTypes";
 import { isArchivePath } from "../lib/archivePath";
+import { openWindowAt } from "../lib/window";
 import type { SortKey, ViewMode } from "@oriel/shared";
 import type { SearchScope, PaneLayout } from "../store/explorer";
 import { useExplorer } from "../store/explorer";
@@ -164,6 +167,8 @@ export function Toolbar() {
   const setView = useExplorer((state) => state.setView);
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
+  const foldersFirst = useExplorer((state) => state.foldersFirst);
+  const setFoldersFirst = useExplorer((state) => state.setFoldersFirst);
   const setSort = useExplorer((state) => state.setSort);
   const groupKey = useExplorer((state) => state.groupKey);
   const setGroup = useExplorer((state) => state.setGroup);
@@ -192,6 +197,8 @@ export function Toolbar() {
   const copySelection = useExplorer((state) => state.copySelection);
   const removePaths = useExplorer((state) => state.removePaths);
   const openSettings = useExplorer((state) => state.openSettings);
+  const openDuplicates = useExplorer((state) => state.openDuplicates);
+  const openImageBed = useExplorer((state) => state.openImageBed);
   const openTerminal = useExplorer((state) => state.openTerminal);
   const notify = useExplorer((state) => state.notify);
   const appearance = useExplorer((state) => state.appearance);
@@ -248,13 +255,24 @@ export function Toolbar() {
 
   const handleViewChange = (keys: Set<Key>) => {
     const next = Array.from(keys)[0];
-    if (next === "grid" || next === "list") setView(next as ViewMode);
+    if (
+      next === "grid" ||
+      next === "list" ||
+      next === "column" ||
+      next === "gallery"
+    ) {
+      setView(next as ViewMode);
+    }
   };
 
   const pwshVersion = readPowershellVersion();
 
   const handleSortAction = (key: Key) => {
     const value = String(key);
+    if (value === "folders-first") {
+      setFoldersFirst(!foldersFirst);
+      return;
+    }
     if (value === "dir-asc" || value === "dir-desc") {
       const wanted = value === "dir-asc" ? "asc" : "desc";
       if (sortDir !== wanted) setSort(sortKey);
@@ -295,6 +313,15 @@ export function Toolbar() {
             openDialog({ kind: "batch-rename", paths: [...selected] });
           }
           break;
+        case "new-window":
+          if (path) void openWindowAt(path);
+          break;
+        case "duplicates":
+          openDuplicates();
+          break;
+        case "imagebed":
+          openImageBed();
+          break;
         case "settings":
           openSettings();
           break;
@@ -302,6 +329,8 @@ export function Toolbar() {
     },
     [
       openSettings,
+      openDuplicates,
+      openImageBed,
       openTerminal,
       notify,
       path,
@@ -673,6 +702,14 @@ export function Toolbar() {
               <ToggleButtonGroup.Separator className="bg-black/10 dark:bg-white/10" />
               <SFListBullet size={15} />
             </ToggleButton>
+            <ToggleButton id="column" isIconOnly aria-label="分栏视图" className={SEGMENT_CLASS}>
+              <ToggleButtonGroup.Separator className="bg-black/10 dark:bg-white/10" />
+              <SFRectangleStack size={15} />
+            </ToggleButton>
+            <ToggleButton id="gallery" isIconOnly aria-label="画廊视图" className={SEGMENT_CLASS}>
+              <ToggleButtonGroup.Separator className="bg-black/10 dark:bg-white/10" />
+              <SFPhotoOnRectangle size={15} />
+            </ToggleButton>
           </ToggleButtonGroup>
 
           <Dropdown>
@@ -741,6 +778,14 @@ export function Toolbar() {
                     <Label>{SORT_LABELS[key]}</Label>
                   </Dropdown.Item>
                 ))}
+                <Separator />
+                <Dropdown.Item
+                  id="folders-first"
+                  textValue="文件夹置顶"
+                >
+                  <MenuCheck checked={foldersFirst} />
+                  <Label>文件夹置顶</Label>
+                </Dropdown.Item>
                 <Separator />
                 <Dropdown.Item id="dir-asc" textValue="升序">
                   <MenuCheck checked={sortDir === "asc"} />
@@ -878,6 +923,22 @@ export function Toolbar() {
                   <Label>复制当前路径</Label>
                 </Dropdown.Item>
                 <Separator />
+                <Dropdown.Item id="new-window" textValue="在新窗口中打开" isDisabled={!path}>
+                  <MenuCheck checked={false} />
+                  <SFRectangleStackFill size={14} className="shrink-0 text-muted" />
+                  <Label>在新窗口中打开</Label>
+                  <span className="ml-auto text-[11px] text-muted">Ctrl+N</span>
+                </Dropdown.Item>
+                <Dropdown.Item id="duplicates" textValue="查找重复文件">
+                  <MenuCheck checked={false} />
+                  <SFDocumentOnDocument size={14} className="shrink-0 text-muted" />
+                  <Label>查找重复文件…</Label>
+                </Dropdown.Item>
+                <Dropdown.Item id="imagebed" textValue="图床">
+                  <MenuCheck checked={false} />
+                  <SFPhotoOnRectangle size={14} className="shrink-0 text-muted" />
+                  <Label>图床…</Label>
+                </Dropdown.Item>
                 <Dropdown.Item id="refresh" textValue="刷新">
                   <MenuCheck checked={false} />
                   <SFArrowClockwise size={14} className="shrink-0 text-muted" />

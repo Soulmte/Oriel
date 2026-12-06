@@ -107,6 +107,14 @@ pub fn run() {
         // Opening Oriel again (desktop shortcut, folder handler) must focus the
         // running window instead of starting a second tray/service process.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Wake the main window first. If the user's preference is to open a
+            // new window for external folders, that window is created after the
+            // event and should keep the focus, not lose it to the main window.
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
             let target = args
                 .iter()
                 .skip(1)
@@ -114,13 +122,20 @@ pub fn run() {
             if let Some(target) = target {
                 let _ = app.emit("oriel:open-path", target);
             }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
         }))
         .plugin(tauri_plugin_drag::init())
+        // Remember size, position and maximised state between launches. The
+        // window is created hidden and shown in setup, so visibility and
+        // decorations must not be restored by the plugin.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             shell::open_properties,
             shell::shell_delete,

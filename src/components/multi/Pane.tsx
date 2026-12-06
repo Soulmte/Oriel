@@ -286,7 +286,9 @@ export function Pane({
   const storeSnapshot = useExplorer.getState();
   if (!paneMemory[index]) {
     paneMemory[index] = {
-      view: storeSnapshot.view,
+      // Split panes keep their compact grid/list presentation; Miller columns
+      // and the gallery are full-window views.
+      view: storeSnapshot.view === "grid" ? "grid" : "list",
       sortKey: storeSnapshot.sortKey,
       sortDir: storeSnapshot.sortDir,
     };
@@ -516,9 +518,10 @@ export function Pane({
     refresh();
   }, [showHidden, refresh]);
 
+  const foldersFirst = useExplorer((state) => state.foldersFirst);
   const sorted = useMemo(
-    () => sortEntries(listing.entries, sortKey, sortDir),
-    [listing.entries, sortKey, sortDir],
+    () => sortEntries(listing.entries, sortKey, sortDir, foldersFirst),
+    [listing.entries, sortKey, sortDir, foldersFirst],
   );
 
   const selectOnly = (target: string) => {

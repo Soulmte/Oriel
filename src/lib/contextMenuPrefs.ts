@@ -47,6 +47,13 @@ export const BUILTIN_MENU_ITEMS: Array<{
 }> = [
   { id: "open", label: "打开", scope: "entry" },
   { id: "show-info", label: "显示简介", scope: "entry" },
+  { id: "favorite", label: "添加到边栏收藏", scope: "folder" },
+  { id: "tags", label: "标签", scope: "entry" },
+  { id: "shortcut", label: "创建快捷方式", scope: "entry" },
+  { id: "readonly", label: "设为 / 取消只读", scope: "entry" },
+  { id: "open-with", label: "打开方式…", scope: "file" },
+  { id: "send-to", label: "发送到", scope: "entry" },
+  { id: "share", label: "共享…", scope: "entry" },
   { id: "file-locks", label: "查看占用进程", scope: "entry" },
   { id: "properties", label: "属性…", scope: "entry" },
   { id: "paste-into", label: "粘贴到此文件夹", scope: "folder" },
@@ -57,7 +64,8 @@ export const BUILTIN_MENU_ITEMS: Array<{
   // Blank-area menu (right-clicking the empty part of the canvas).
   { id: "new", label: "新建", scope: "canvas" },
   { id: "canvas-select-all", label: "全选", scope: "canvas" },
-  { id: "canvas-compress", label: "压缩所选为 ZIP", scope: "canvas" },
+  { id: "canvas-favorite", label: "将当前文件夹添加到收藏", scope: "canvas" },
+  { id: "canvas-compress", label: "压缩所选…", scope: "canvas" },
   { id: "canvas-rename-batch", label: "批量重命名…", scope: "canvas" },
   { id: "canvas-terminal", label: "在此处打开终端", scope: "canvas" },
   { id: "canvas-copy-path", label: "复制当前路径", scope: "canvas" },

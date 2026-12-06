@@ -55,6 +55,8 @@ export function TitleBar() {
   const paneActivePath = useExplorer((state) => state.paneActivePath);
   const drives = useExplorer((state) => state.drives);
   const tabs = useExplorer((state) => state.tabs);
+  const tagFilter = useExplorer((state) => state.tagFilter);
+  const tagDefinitions = useExplorer((state) => state.tagDefinitions);
   const displayPath = layout === "1" ? path : paneActivePath || path;
 
   const title = useMemo(() => {
@@ -65,6 +67,14 @@ export function TitleBar() {
     if (route === "ports") return "端口进程";
     if (route === "cleanup") return "磁盘清理";
     if (route === "uninstaller") return "卸载工具";
+    if (route === "duplicates") return "重复文件";
+    if (route === "imagebed") return "图床";
+    if (route === "files" && tagFilter.length > 0) {
+      const names = tagDefinitions
+        .filter((tag) => tagFilter.includes(tag.id))
+        .map((tag) => tag.name);
+      if (names.length > 0) return `标签：${names.join("、")}`;
+    }
     if (!displayPath) return "Oriel";
     if (isArchivePath(displayPath)) {
       const { archive, inner } = parseArchivePath(displayPath);
@@ -77,7 +87,7 @@ export function TitleBar() {
     );
     if (drive) return drive.label || drive.name;
     return basename(displayPath);
-  }, [route, displayPath, drives]);
+  }, [route, displayPath, drives, tagFilter, tagDefinitions]);
 
   return (
     <header

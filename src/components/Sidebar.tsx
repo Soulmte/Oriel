@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import type { SFIconProps } from "sf-symbols-lib/dualtone";
 import {
+  SFPhotoOnRectangle,
   SFAppGrid,
   SFCpu,
   SFDesktopcomputer,
@@ -14,20 +15,37 @@ import {
   SFMusicNote,
   SFNetwork,
   SFPhotoFill,
+  SFPlus,
   SFSidebarLeft,
   SFSidebarRight,
   SFSparkles,
   SFTrashFill,
+  SFXmark,
   SFXmarkBinFill,
 } from "sf-symbols-lib/dualtone";
 import { Meter } from "@heroui/react";
 import { clsx } from "clsx";
+import {
+  ArrowDown,
+  ArrowUp,
+  FolderOpen,
+  MonitorUp,
+  Trash2,
+} from "lucide-react";
 import type { DriveKind } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
+import type { SidebarFavorite } from "../store/explorer";
 import { useDropTarget } from "../hooks/useDropTarget";
 import { dragKind } from "../lib/dnd";
-import { formatBytes, samePath, startsWithPath } from "../lib/format";
+import {
+  basename,
+  formatBytes,
+  samePath,
+  startsWithPath,
+} from "../lib/format";
 import { isTauri } from "../lib/window";
+import { PopupMenu } from "./PopupMenu";
+import type { MenuItem } from "./PopupMenu";
 
 const SPECIAL_ICONS: Record<
   string,
@@ -92,6 +110,7 @@ function SidebarItem({
   onSelect,
   dropPath,
   compact = false,
+  onContextMenu,
 }: {
   active: boolean;
   icon: React.ReactNode;
@@ -105,6 +124,7 @@ function SidebarItem({
   dropPath?: string;
   /** Icon-only rail mode. */
   compact?: boolean;
+  onContextMenu?: (event: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   const dropPaths = useExplorer((state) => state.dropPaths);
   const go = useExplorer((state) => state.go);
@@ -127,6 +147,7 @@ function SidebarItem({
     <button
       type="button"
       onClick={onSelect}
+      onContextMenu={onContextMenu}
       title={title ?? label}
       aria-label={label}
       aria-current={active ? "page" : undefined}
@@ -154,6 +175,53 @@ function SidebarItem({
   );
 }
 
+/** Compact two-column cell used by the tools and tags groups. */
+function CompactTile({
+  active,
+  label,
+  title,
+  onSelect,
+  compact,
+  icon,
+  trailing,
+}: {
+  active: boolean;
+  label: string;
+  title: string;
+  onSelect: () => void;
+  compact: boolean;
+  icon: React.ReactNode;
+  trailing?: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      title={title}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      className={clsx(
+        "flex h-7 min-w-0 items-center rounded-[6px] text-left outline-none transition-colors",
+        "focus-visible:ring-2 focus-visible:ring-mac-blue/60",
+        compact ? "justify-center px-0" : "gap-1 px-1",
+        active
+          ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"
+          : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.06]",
+      )}
+    >
+      <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
+      {!compact && (
+        <span className="min-w-0 flex-1 truncate text-[11px]">{label}</span>
+      )}
+      {!compact && trailing && (
+        <span className="shrink-0 text-[9.5px] tabular-nums text-mac-muted">
+          {trailing}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function Sidebar() {
   const route = useExplorer((state) => state.route);
   const path = useExplorer((state) => state.path);
@@ -171,15 +239,67 @@ export function Sidebar() {
   const openPorts = useExplorer((state) => state.openPorts);
   const openCleanup = useExplorer((state) => state.openCleanup);
   const openUninstaller = useExplorer((state) => state.openUninstaller);
+  const openImageBed = useExplorer((state) => state.openImageBed);
   const layoutEpoch = useExplorer((state) => state.layoutEpoch);
+  const favoriteFolders = useExplorer((state) => state.favoriteFolders);
+  const addFavorite = useExplorer((state) => state.addFavorite);
+  const removeFavorite = useExplorer((state) => state.removeFavorite);
+  const moveFavorite = useExplorer((state) => state.moveFavorite);
+  const sidebarSections = useExplorer((state) => state.sidebarSections);
+  const hiddenSpecialFolders = useExplorer(
+    (state) => state.hiddenSpecialFolders,
+  );
+  const tagDefinitions = useExplorer((state) => state.tagDefinitions);
+  const tagAssignments = useExplorer((state) => state.tagAssignments);
+  const tagFilter = useExplorer((state) => state.tagFilter);
+  const toggleTagFilter = useExplorer((state) => state.toggleTagFilter);
+  const clearTagFilter = useExplorer((state) => state.clearTagFilter);
+  const reveal = useExplorer((state) => state.reveal);
   const displayPath = layout === "1" ? path : paneActivePath || path;
 
   const [width, setWidth] = useState(readWidth);
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [favoriteMenu, setFavoriteMenu] = useState<{
+    x: number;
+    y: number;
+    id: string;
+  } | null>(null);
+  const [draggingFavoriteId, setDraggingFavoriteId] = useState<string | null>(
+    null,
+  );
+  const favoriteListRef = useRef<HTMLDivElement | null>(null);
+  const favoriteDragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressFavoriteClick = useRef(false);
   const widthRef = useRef(width);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   widthRef.current = width;
+
+  const visibleSpecials = useMemo(
+    () =>
+      specials.filter(
+        (folder) => !hiddenSpecialFolders.includes(folder.id),
+      ),
+    [specials, hiddenSpecialFolders],
+  );
+
+  // Counts describe the whole tagged library, not just the visible folder.
+  const tagCounts = useMemo(() => {
+    const counts = Object.fromEntries(
+      tagDefinitions.map((tag) => [tag.id, 0]),
+    ) as Record<string, number>;
+    for (const tags of Object.values(tagAssignments)) {
+      for (const tag of tags) {
+        if (tag in counts) counts[tag] += 1;
+      }
+    }
+    return counts;
+  }, [tagDefinitions, tagAssignments]);
 
   const currentDrive = useMemo(() => {
     if (!displayPath) return undefined;
@@ -224,6 +344,165 @@ export function Sidebar() {
       return next;
     });
   };
+
+  const favoriteLabel = (favorite: SidebarFavorite) =>
+    favorite.name.trim() || basename(favorite.path) || favorite.path;
+
+  const favoriteIcon = (favorite: SidebarFavorite) => {
+    const drive = drives.find((item) =>
+      samePath(item.path, favorite.path, platform),
+    );
+    if (drive) {
+      const icon = DRIVE_ICONS[drive.kind] ?? DRIVE_ICONS.unknown;
+      return <icon.Icon size={16} className={clsx("shrink-0", icon.tint)} />;
+    }
+    const special = specials.find((item) =>
+      samePath(item.path, favorite.path, platform),
+    );
+    const spec = special
+      ? SPECIAL_ICONS[special.icon] ?? {
+          Icon: SFFolderFill,
+          tint: "text-[var(--folder-tint)]",
+        }
+      : { Icon: SFFolderFill, tint: "text-[var(--folder-tint)]" };
+    return <spec.Icon size={16} className={clsx("shrink-0", spec.tint)} />;
+  };
+
+  const canFavorite = route === "files" && Boolean(displayPath);
+  const addCurrentFolder = () => {
+    if (canFavorite && displayPath) addFavorite(displayPath);
+  };
+
+  const manageTags = () => {
+    try {
+      localStorage.setItem("oriel:pref-settings-section", "tags");
+    } catch {
+      // The settings page still opens on its default section.
+    }
+    openSettings();
+  };
+
+  const startFavoriteDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    id: string,
+  ) => {
+    if (event.button !== 0) return;
+    suppressFavoriteClick.current = false;
+    favoriteDragRef.current = {
+      id,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+  };
+
+  const moveFavoriteDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = favoriteDragRef.current;
+    if (!drag) return;
+    if (!drag.moved) {
+      if (
+        Math.abs(event.clientX - drag.startX) < 4 &&
+        Math.abs(event.clientY - drag.startY) < 4
+      ) {
+        return;
+      }
+      drag.moved = true;
+      setDraggingFavoriteId(drag.id);
+      document.body.style.userSelect = "none";
+      // Capture on the list, not the row: reordering moves the row in the DOM
+      // and would drop its pointer capture after the first swap.
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer already released: the drag ends on the next move.
+      }
+    }
+
+    const rows = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>("[data-favorite-id]"),
+    ).filter((node) => node.dataset.favoriteId !== drag.id);
+    let target = rows.length;
+    for (let index = 0; index < rows.length; index += 1) {
+      const rect = rows[index].getBoundingClientRect();
+      if (event.clientY < rect.top + rect.height / 2) {
+        target = index;
+        break;
+      }
+    }
+    moveFavorite(drag.id, target);
+  };
+
+  const endFavoriteDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = favoriteDragRef.current;
+    favoriteDragRef.current = null;
+    setDraggingFavoriteId(null);
+    document.body.style.userSelect = "";
+    if (!drag) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    suppressFavoriteClick.current = drag.moved;
+    if (drag.moved) {
+      // If the drag ended outside the row, no click follows to consume the flag.
+      window.setTimeout(() => {
+        suppressFavoriteClick.current = false;
+      }, 0);
+    }
+  };
+
+  const selectFavorite = (favorite: SidebarFavorite) => {
+    if (suppressFavoriteClick.current) {
+      suppressFavoriteClick.current = false;
+      return;
+    }
+    go(favorite.path);
+  };
+
+  const favoriteMenuItems: MenuItem[] = (() => {
+    if (!favoriteMenu) return [];
+    const index = favoriteFolders.findIndex(
+      (item) => item.id === favoriteMenu.id,
+    );
+    const favorite = favoriteFolders[index];
+    if (!favorite) return [];
+    return [
+      {
+        id: "favorite-open",
+        label: "打开",
+        icon: <FolderOpen className="size-3.5" />,
+        onSelect: () => go(favorite.path),
+      },
+      {
+        id: "favorite-reveal",
+        label: "在资源管理器中显示",
+        icon: <MonitorUp className="size-3.5" />,
+        onSelect: () => void reveal(favorite.path),
+      },
+      { id: "favorite-sep-1", separator: true },
+      {
+        id: "favorite-up",
+        label: "上移",
+        icon: <ArrowUp className="size-3.5" />,
+        disabled: index <= 0,
+        onSelect: () => moveFavorite(favorite.id, index - 1),
+      },
+      {
+        id: "favorite-down",
+        label: "下移",
+        icon: <ArrowDown className="size-3.5" />,
+        disabled: index >= favoriteFolders.length - 1,
+        onSelect: () => moveFavorite(favorite.id, index + 1),
+      },
+      { id: "favorite-sep-2", separator: true },
+      {
+        id: "favorite-remove",
+        label: "从收藏中移除",
+        icon: <Trash2 className="size-3.5" />,
+        danger: true,
+        onSelect: () => removeFavorite(favorite.id),
+      },
+    ];
+  })();
 
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || collapsed) return;
@@ -322,11 +601,75 @@ export function Sidebar() {
           />
         </div>
 
-        {sidebarFavorites && (
+        {sidebarSections.pinned && favoriteFolders.length > 0 && (
           <>
-            {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>收藏</p>}
+        {collapsed ? sectionSeparator : (
+          <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-4">
+            <p className="text-[10.5px] font-semibold text-mac-muted/85">
+              我的收藏
+            </p>
+            <button
+              type="button"
+              onClick={addCurrentFolder}
+              disabled={!canFavorite}
+              aria-label="添加当前文件夹到收藏"
+              title="添加当前文件夹到收藏"
+              className="grid size-[15px] shrink-0 place-items-center rounded-[3px] text-mac-muted/70 outline-none transition-colors hover:bg-black/[0.07] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 disabled:opacity-30 dark:hover:bg-white/[0.1]"
+            >
+              <SFPlus size={8} />
+            </button>
+          </div>
+        )}
+        <div
+          ref={favoriteListRef}
+          onPointerMove={moveFavoriteDrag}
+          onPointerUp={endFavoriteDrag}
+          onPointerCancel={endFavoriteDrag}
+          className="flex flex-col gap-0.5"
+        >
+          {favoriteFolders.map((favorite) => (
+            <div
+              key={favorite.id}
+              data-favorite-id={favorite.id}
+              onPointerDown={(event) => startFavoriteDrag(event, favorite.id)}
+              className={clsx(
+                draggingFavoriteId === favorite.id && "opacity-55",
+              )}
+            >
+              <SidebarItem
+                active={
+                  route === "files" &&
+                  samePath(displayPath, favorite.path, platform)
+                }
+                label={favoriteLabel(favorite)}
+                title={`${favorite.path} · 拖动排序，右键管理`}
+                dropPath={favorite.path}
+                onSelect={() => selectFavorite(favorite)}
+                compact={collapsed}
+                icon={favoriteIcon(favorite)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setFavoriteMenu({
+                    x: event.clientX,
+                    y: event.clientY,
+                    id: favorite.id,
+                  });
+                }}
+              />
+            </div>
+          ))}
+        </div>
+          </>
+        )}
+
+        {sidebarFavorites &&
+          sidebarSections.favorites &&
+          visibleSpecials.length > 0 && (
+          <>
+            {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>常用位置</p>}
             <div className="flex flex-col gap-0.5">
-              {specials.map((folder) => {
+              {visibleSpecials.map((folder) => {
                 const spec = SPECIAL_ICONS[folder.icon] ?? {
                   Icon: SFFolderFill,
                   tint: "text-[var(--folder-tint)]",
@@ -352,11 +695,13 @@ export function Sidebar() {
           </>
         )}
 
-        {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>位置</p>}
-        <div className="flex flex-col gap-0.5">
-          {drives.length === 0 && !collapsed && (
-            <p className="px-2 py-1 text-[11px] text-mac-muted">未检测到磁盘</p>
-          )}
+        {sidebarSections.locations && (
+          <>
+            {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>位置</p>}
+            <div className="flex flex-col gap-0.5">
+              {drives.length === 0 && !collapsed && (
+                <p className="px-2 py-1 text-[11px] text-mac-muted">未检测到磁盘</p>
+              )}
           {drives.map((drive) => {
             const active =
               route === "files" && currentDrive?.path === drive.path;
@@ -402,43 +747,123 @@ export function Sidebar() {
             compact={collapsed}
             icon={<SFTrashFill size={16} className="shrink-0 text-[#98989f]" />}
           />
-        </div>
+            </div>
+          </>
+        )}
 
-        {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>工具</p>}
-        <div className="flex flex-col gap-0.5">
-          <SidebarItem
-            active={route === "processes"}
-            label="进程管理器"
-            title="查看全部进程、内存、CPU，结束进程树"
-            onSelect={openProcesses}
-            compact={collapsed}
-            icon={<SFCpu size={16} className="shrink-0 text-[#5e5ce6]" />}
-          />
-          <SidebarItem
-            active={route === "ports"}
-            label="端口进程"
-            title="查看并结束占用端口的进程"
-            onSelect={openPorts}
-            compact={collapsed}
-            icon={<SFNetwork size={16} className="shrink-0 text-[#5e5ce6]" />}
-          />
-          <SidebarItem
-            active={route === "cleanup"}
-            label="磁盘清理"
-            title="分析 C 盘占用并清理临时文件、缓存与回收站"
-            onSelect={openCleanup}
-            compact={collapsed}
-            icon={<SFSparkles size={16} className="shrink-0 text-[#30d158]" />}
-          />
-          <SidebarItem
-            active={route === "uninstaller"}
-            label="卸载工具"
-            title="运行卸载程序，并清理注册表与文件残留"
-            onSelect={openUninstaller}
-            compact={collapsed}
-            icon={<SFXmarkBinFill size={16} className="shrink-0 text-[#ff453a]" />}
-          />
-        </div>
+        {sidebarSections.tags && (
+          <>
+            {collapsed ? (
+              sectionSeparator
+            ) : (
+              <div className="flex items-center gap-1 px-2.5 pb-1 pt-4">
+                <p className="text-[10.5px] font-semibold text-mac-muted/85">
+                  标签
+                </p>
+                {tagFilter.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearTagFilter}
+                    aria-label="清除标签筛选"
+                    title="清除标签筛选"
+                    className="grid size-[15px] shrink-0 place-items-center rounded-[3px] text-mac-muted/70 outline-none transition-colors hover:bg-black/[0.07] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.1]"
+                  >
+                    <SFXmark size={7} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={manageTags}
+                  aria-label="管理标签"
+                  title="管理标签"
+                  className="grid size-[15px] shrink-0 place-items-center rounded-[3px] text-mac-muted/70 outline-none transition-colors hover:bg-black/[0.07] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.1]"
+                >
+                  <SFGearshapeFill size={8} />
+                </button>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-0.5 px-1">
+              {tagDefinitions.map((tag) => (
+                <CompactTile
+                  key={tag.id}
+                  active={tagFilter.includes(tag.id)}
+                  label={tag.name}
+                  title={`${tag.name}${
+                    tagCounts[tag.id] > 0 ? ` · ${tagCounts[tag.id]} 项` : ""
+                  } · 点击筛选`}
+                  onSelect={() => toggleTagFilter(tag.id)}
+                  compact={collapsed}
+                  icon={
+                    <span
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: tag.color }}
+                    />
+                  }
+                  trailing={
+                    tagCounts[tag.id] > 0 ? tagCounts[tag.id] : undefined
+                  }
+                />
+              ))}
+              {tagDefinitions.length === 0 && !collapsed && (
+                <button
+                  type="button"
+                  onClick={manageTags}
+                  className="col-span-2 flex h-7 items-center rounded-[6px] px-2 text-left text-[11px] text-mac-muted outline-none transition-colors hover:bg-black/[0.04] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.05]"
+                >
+                  管理标签…
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {sidebarSections.tools && (
+          <>
+            {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>工具</p>}
+            <div className="grid grid-cols-2 gap-0.5 px-1">
+              <CompactTile
+                active={route === "processes"}
+                label="进程管理器"
+                title="查看全部进程、内存、CPU，结束进程树"
+                onSelect={openProcesses}
+                compact={collapsed}
+                icon={<SFCpu size={15} className="shrink-0 text-[#5e5ce6]" />}
+              />
+              <CompactTile
+                active={route === "ports"}
+                label="端口进程"
+                title="查看并结束占用端口的进程"
+                onSelect={openPorts}
+                compact={collapsed}
+                icon={<SFNetwork size={15} className="shrink-0 text-[#5e5ce6]" />}
+              />
+              <CompactTile
+                active={route === "cleanup"}
+                label="磁盘清理"
+                title="分析 C 盘占用并清理临时文件、缓存与回收站"
+                onSelect={openCleanup}
+                compact={collapsed}
+                icon={<SFSparkles size={15} className="shrink-0 text-[#30d158]" />}
+              />
+              <CompactTile
+                active={route === "uninstaller"}
+                label="卸载工具"
+                title="运行卸载程序，并清理注册表与文件残留"
+                onSelect={openUninstaller}
+                compact={collapsed}
+                icon={<SFXmarkBinFill size={15} className="shrink-0 text-[#ff453a]" />}
+              />
+              <CompactTile
+                active={route === "imagebed"}
+                label="图床"
+                title="整理图片上传队列，集中管理链接"
+                onSelect={openImageBed}
+                compact={collapsed}
+                icon={<SFPhotoOnRectangle size={15} className="shrink-0 text-[#bf5af2]" />}
+              />
+            </div>
+          </>
+        )}
       </div>
 
       <div
@@ -511,6 +936,16 @@ export function Sidebar() {
           {!collapsed && <span>设置</span>}
         </button>
       </div>
+
+      {favoriteMenu && (
+        <PopupMenu
+          x={favoriteMenu.x}
+          y={favoriteMenu.y}
+          items={favoriteMenuItems}
+          onClose={() => setFavoriteMenu(null)}
+          minWidth={192}
+        />
+      )}
 
       {/* Drag handle: resize the sidebar like the preview panel. */}
       {!collapsed && (

@@ -41,6 +41,8 @@ export function SelectionActions() {
   const selected = useExplorer((state) => state.selected);
   const entries = useExplorer((state) => state.entries);
   const results = useExplorer((state) => state.results);
+  const tagResults = useExplorer((state) => state.tagResults);
+  const tagFilter = useExplorer((state) => state.tagFilter);
   const query = useExplorer((state) => state.query);
   const dragging = useExplorer((state) => state.dragging);
   const clipboard = useExplorer((state) => state.clipboard);
@@ -61,7 +63,11 @@ export function SelectionActions() {
   const [compact, setCompact] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const pool = query.trim() ? results ?? [] : entries;
+  const pool = query.trim()
+    ? results ?? []
+    : tagFilter.length > 0
+      ? tagResults ?? []
+      : entries;
 
   const selectedEntries = useMemo(() => {
     const byPath = new Map(pool.map((entry) => [entry.path, entry]));

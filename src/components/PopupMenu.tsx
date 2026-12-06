@@ -17,6 +17,8 @@ export interface MenuItem {
   separator?: boolean;
   /** Nested entries (shell submenus such as 7-Zip or 发送到). */
   children?: MenuItem[];
+  /** Toggle rows (tags) keep the menu open and reflect their new state. */
+  keepOpen?: boolean;
   onSelect?: () => void;
 }
 
@@ -141,7 +143,7 @@ export function MenuItemRow({
                 return;
               }
               item.onSelect?.();
-              onSelect?.();
+              if (!item.keepOpen) onSelect?.();
             }
       }
       className={clsx(
@@ -331,9 +333,20 @@ export function PopupMenu({
   const [shownQuick, setShownQuick] = useState(quickActions);
 
   useEffect(() => {
-    if (hovered) return;
-    setShownItems(items);
-    setShownQuick(quickActions);
+    if (!hovered) {
+      setShownItems(items);
+      setShownQuick(quickActions);
+      return;
+    }
+    // Shell verbs arrive late and change the row list; replacing it while the
+    // pointer is inside would move the hovered row. Tag toggles only change
+    // `checked`, so a same-shape update is safe and keeps the submenu open.
+    setShownItems((previous) => {
+      const sameShape =
+        previous.length === items.length &&
+        previous.every((item, index) => item.id === items[index]?.id);
+      return sameShape ? items : previous;
+    });
   }, [items, quickActions, hovered]);
 
   // A menu at a new click point always starts from the freshest content.

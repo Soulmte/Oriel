@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useExplorer } from "./store/explorer";
-import { isTauri } from "./lib/window";
+import { isSecondaryWindow, isTauri, openWindowAt } from "./lib/window";
 import type { StartupTarget } from "./lib/system";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useTabPersistence } from "./hooks/useTabPersistence";
@@ -27,6 +27,8 @@ import { ProcessesPage } from "./components/ProcessesPage";
 import { PortsPage } from "./components/PortsPage";
 import { DiskCleanupPage } from "./components/DiskCleanupPage";
 import { UninstallerPage } from "./components/UninstallerPage";
+import { DuplicatesPage } from "./components/DuplicatesPage";
+import { ImageBedPage } from "./components/ImageBedPage";
 import { OperationsPanel } from "./components/OperationsPanel";
 import { MultiPane } from "./components/multi/MultiPane";
 import { SplitToolbar } from "./components/multi/SplitToolbar";
@@ -44,7 +46,7 @@ function ExplorerShell() {
   // window in Rust; this event carries the folder that was passed in, plus the
   // file to select when the caller opened a document.
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || isSecondaryWindow()) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/event").then(async ({ listen }) => {
@@ -52,7 +54,15 @@ function ExplorerShell() {
         const target = event.payload;
         if (!target?.path?.trim()) return;
         const state = useExplorer.getState();
-        void state.navigate(target.path).then(() => {
+        // The user chose where an external “open with Oriel” lands. A window
+        // is a separate scratch view; a tab joins the current window without
+        // losing whatever the user was already browsing.
+        if (state.externalOpenMode === "window") {
+          void openWindowAt(target.path, target.select ?? undefined);
+          return;
+        }
+        if (state.layout !== "1") state.setLayout("1");
+        void state.openTab(target.path).then(() => {
           if (target.select) state.selectPath(target.select);
         });
       });
@@ -101,6 +111,10 @@ function ExplorerShell() {
             <DiskCleanupPage />
           ) : route === "uninstaller" ? (
             <UninstallerPage />
+          ) : route === "duplicates" ? (
+            <DuplicatesPage />
+          ) : route === "imagebed" ? (
+            <ImageBedPage />
           ) : layout !== "1" ? (
             <>
               <SplitToolbar />

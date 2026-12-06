@@ -11,6 +11,10 @@ import { PermissionsDialog } from "./PermissionsDialog";
 import { isNativeShellAvailable } from "../lib/shell";
 import { relaunchElevated } from "../lib/system";
 import { LocksDialog } from "./LocksDialog";
+import { CompressDialog } from "./CompressDialog";
+import { ArchivePasswordDialog } from "./ArchivePasswordDialog";
+import { ImageBedResultDialog } from "./ImageBedResultDialog";
+import { ImageBedProgressDialog } from "./ImageBedProgressDialog";
 
 /** macOS alert shape: a small sheet, a centred title, buttons bottom-right. */
 const DIALOG = "w-[452px] max-w-[452px] gap-0! rounded-[12px] p-0!";
@@ -126,6 +130,13 @@ export function Dialogs() {
   const errorDialog = active?.kind === "error" ? active : null;
   const propertiesDialog = active?.kind === "properties" ? active : null;
   const locksDialog = active?.kind === "locks" ? active : null;
+  const compressDialog = active?.kind === "compress" ? active : null;
+  const archivePasswordDialog =
+    active?.kind === "archive-password" ? active : null;
+  const imageBedResultDialog =
+    active?.kind === "imagebed-result" ? active : null;
+  const imageBedProgressDialog =
+    active?.kind === "imagebed-progress" ? active : null;
   const permissionsDialog = active?.kind === "permissions" ? active : null;
   const conflictDialog = active?.kind === "conflict" ? active : null;
   const removeDialog = active?.kind === "confirm-remove" ? active : null;
@@ -173,6 +184,8 @@ export function Dialogs() {
     <Modal.Backdrop
       isOpen={isOpen}
       onOpenChange={(open) => {
+        // Publishing owns the dialog until it finishes or fails.
+        if (!open && active?.kind === "imagebed-progress") return;
         if (!open) closeDialog();
       }}
     >
@@ -183,13 +196,42 @@ export function Dialogs() {
               ? DIALOG_WIDE
               : propertiesDialog
                 ? DIALOG_INFO
-                : permissionsDialog
+                : permissionsDialog || imageBedResultDialog
                   ? DIALOG_WIDE
                   : DIALOG
           }
         >
           {locksDialog ? (
             <LocksDialog path={locksDialog.path} onClose={closeDialog} />
+          ) : compressDialog ? (
+            <CompressDialog
+              paths={compressDialog.paths}
+              target={compressDialog.target}
+              defaultName={compressDialog.defaultName}
+              onClose={closeDialog}
+            />
+          ) : archivePasswordDialog ? (
+            <ArchivePasswordDialog
+              action={archivePasswordDialog.action}
+              count={archivePasswordDialog.paths.length}
+              onClose={closeDialog}
+            />
+          ) : imageBedProgressDialog ? (
+            <ImageBedProgressDialog
+              provider={imageBedProgressDialog.provider}
+              total={imageBedProgressDialog.total}
+              completed={imageBedProgressDialog.completed}
+              failed={imageBedProgressDialog.failed}
+              current={imageBedProgressDialog.current}
+            />
+          ) : imageBedResultDialog ? (
+            <ImageBedResultDialog
+              provider={imageBedResultDialog.provider}
+              items={imageBedResultDialog.items}
+              errors={imageBedResultDialog.errors}
+              copied={imageBedResultDialog.copied}
+              onClose={closeDialog}
+            />
           ) : permissionsDialog ? (
             <PermissionsDialog
               path={permissionsDialog.path}

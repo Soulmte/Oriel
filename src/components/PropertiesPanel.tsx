@@ -64,6 +64,7 @@ export function PropertiesPanel({
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
   const entries = useExplorer((state) => state.entries);
   const results = useExplorer((state) => state.results);
+  const tagResults = useExplorer((state) => state.tagResults);
   const reveal = useExplorer((state) => state.reveal);
   const openDialog = useExplorer((state) => state.openDialog);
   const requestFolderSizes = useExplorer((state) => state.requestFolderSizes);
@@ -113,10 +114,11 @@ export function PropertiesPanel({
       .map(
         (path) =>
           entries.find((entry) => entry.path === path) ??
-          results?.find((entry) => entry.path === path),
+          results?.find((entry) => entry.path === path) ??
+          tagResults?.find((entry) => entry.path === path),
       )
       .filter((entry): entry is EntryDto => Boolean(entry));
-  }, [entries, paths, results, single]);
+  }, [entries, paths, results, tagResults, single]);
 
   const multi = useMemo(() => {
     let files = 0;

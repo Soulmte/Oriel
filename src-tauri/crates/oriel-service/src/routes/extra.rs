@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use oriel_core::{paths, recycle, thumbs};
+use oriel_core::{duplicates, paths, recycle, thumbs};
 
 use crate::routes::fs::PathQuery;
 use crate::{archive, update, ApiResult, AppState, CoreError};
@@ -25,10 +25,32 @@ pub struct ExtractBody {
 }
 
 #[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct CreateArchiveBody {
     pub sources: Option<Vec<String>>,
     pub target: Option<String>,
     pub name: Option<String>,
+    pub format: Option<String>,
+    pub password: Option<String>,
+    pub encrypt_names: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ArchivePathsBody {
+    pub paths: Option<Vec<String>>,
+    pub password: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ArchiveAddBody {
+    pub target: Option<String>,
+    pub sources: Option<Vec<String>>,
+    pub password: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct DuplicatesBody {
+    pub roots: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -118,10 +140,62 @@ pub async fn create_archive(Json(body): Json<CreateArchiveBody>) -> ApiResult<Js
     }
     let target = paths::normalize_path(body.target.as_deref())?;
     let name = body.name.unwrap_or_else(|| "archive.zip".to_string());
-    let created = tokio::task::spawn_blocking(move || archive::create(&sources, &target, &name))
+    let format = body.format.unwrap_or_else(|| "zip".to_string());
+    let password = body.password.unwrap_or_default();
+    let encrypt_names = body.encrypt_names.unwrap_or(false);
+    let created = tokio::task::spawn_blocking(move || {
+        archive::create(
+            &sources,
+            &target,
+            &name,
+            &format,
+            &password,
+            encrypt_names,
+        )
+    })
+    .await
+    .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "path": created })))
+}
+
+pub async fn delete_archive(Json(body): Json<ArchivePathsBody>) -> ApiResult<Json<Value>> {
+    let targets = body.paths.unwrap_or_default();
+    let password = body.password.unwrap_or_default();
+    let removed = tokio::task::spawn_blocking(move || {
+        archive::delete_entries(&targets, &password)
+    })
         .await
         .map_err(|error| CoreError::internal(error.to_string()))??;
-    Ok(Json(json!({ "path": created })))
+    Ok(Json(json!({ "removed": removed })))
+}
+
+pub async fn find_duplicates(Json(body): Json<DuplicatesBody>) -> ApiResult<Json<Value>> {
+    let roots = body.roots.unwrap_or_default();
+    let report = tokio::task::spawn_blocking(move || duplicates::find(&roots))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!(report)))
+}
+
+pub async fn add_archive(Json(body): Json<ArchiveAddBody>) -> ApiResult<Json<Value>> {
+    let target = body.target.unwrap_or_default();
+    if target.trim().is_empty() {
+        return Err(CoreError::bad_request("INVALID_BODY", "缺少目标压缩包").into());
+    }
+    let mut sources = Vec::new();
+    for value in body.sources.unwrap_or_default() {
+        sources.push(paths::normalize(&value)?);
+    }
+    if sources.is_empty() {
+        return Err(CoreError::bad_request("INVALID_BODY", "没有要添加的文件").into());
+    }
+    let password = body.password.unwrap_or_default();
+    let added = tokio::task::spawn_blocking(move || {
+        archive::add(&target, &sources, &password)
+    })
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "added": added })))
 }
 
 pub async fn update_check(

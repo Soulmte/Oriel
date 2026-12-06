@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { ClipboardPaste, Copy, Eye, FolderOpen, FolderPlus, Info, Link2, LockKeyhole, MonitorUp, MoreHorizontal, PackageOpen, Pencil, RefreshCw, Scissors, LassoSelect, Settings2, ShieldCheck, SquareTerminal, Terminal, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AppWindow, ClipboardPaste, Copy, Eye, FolderOpen, FolderPlus, Info, Link2, Lock, LockKeyhole, LockOpen, MonitorUp, MoreHorizontal, PackageOpen, Pencil, RefreshCw, Scissors, LassoSelect, Send, Settings2, Share2, ShieldCheck, SquareTerminal, Star, Tag, Terminal, Trash2, Undo2, UploadCloud } from "lucide-react";
 import { SFFolderFillBadgePlus, SFPlus } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../store/explorer";
 import {
@@ -14,7 +14,12 @@ import {
   normalizeVerbLabel,
 } from "../lib/contextMenuPrefs";
 import type { ShellVerb } from "../lib/shell";
-import { basename } from "../lib/format";
+import { basename, samePath } from "../lib/format";
+import { openWindowAt } from "../lib/window";
+import { tagsForPath } from "../lib/tags";
+import { isImagePath } from "../lib/imageBed";
+import { api } from "../lib/api";
+import type { OpenWithAppDto } from "../lib/api";
 import { powershellShell, readPowershellVersion } from "../lib/terminal";
 import { FormatIcon } from "../lib/fileIcons";
 import { NEW_FILE_TYPES } from "../lib/newFileTypes";
@@ -42,6 +47,7 @@ export function ContextMenuLayer() {
   const undo = useExplorer((state) => state.undo);
   const extractArchiveAction = useExplorer((state) => state.extractArchive);
   const compressSelection = useExplorer((state) => state.compressSelection);
+  const publishToImageBed = useExplorer((state) => state.publishToImageBed);
   const selectAll = useExplorer((state) => state.selectAll);
   const openTerminal = useExplorer((state) => state.openTerminal);
   const selectOnly = useExplorer((state) => state.selectOnly);
@@ -49,6 +55,113 @@ export function ContextMenuLayer() {
   const contextMenuPrefs = useExplorer((state) => state.contextMenuPrefs);
   const shellVerbs = useExplorer((state) => state.shellVerbs);
   const runShellVerb = useExplorer((state) => state.runShellVerb);
+  const favoriteFolders = useExplorer((state) => state.favoriteFolders);
+  const addFavorite = useExplorer((state) => state.addFavorite);
+  const removeFavorite = useExplorer((state) => state.removeFavorite);
+  const platform = useExplorer((state) => state.system?.platform ?? "win32");
+  const entries = useExplorer((state) => state.entries);
+  const results = useExplorer((state) => state.results);
+  const tagDefinitions = useExplorer((state) => state.tagDefinitions);
+  const tagAssignments = useExplorer((state) => state.tagAssignments);
+  const tagResults = useExplorer((state) => state.tagResults);
+  const setEntryTags = useExplorer((state) => state.setEntryTags);
+  const deleteArchiveEntries = useExplorer(
+    (state) => state.deleteArchiveEntries,
+  );
+  const openSettings = useExplorer((state) => state.openSettings);
+  const openDuplicates = useExplorer((state) => state.openDuplicates);
+  const createShortcut = useExplorer((state) => state.createShortcut);
+  const setReadonly = useExplorer((state) => state.setReadonly);
+  const openWith = useExplorer((state) => state.openWith);
+  const shareEntry = useExplorer((state) => state.share);
+  const sendTo = useExplorer((state) => state.sendTo);
+
+  const [sendToItems, setSendToItems] = useState<
+    Array<{ name: string; path: string }>
+  >([]);
+  const [openWithApps, setOpenWithApps] = useState<OpenWithAppDto[]>([]);
+  const [openWithLoading, setOpenWithLoading] = useState(false);
+  const [openWithIcons, setOpenWithIcons] = useState<Record<string, string>>(
+    {},
+  );
+
+  useEffect(() => {
+    if (!menu) return;
+    let cancelled = false;
+    void api
+      .sendToItems()
+      .then((items) => {
+        if (!cancelled) setSendToItems(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [menu]);
+
+  // The “打开方式” submenu mirrors Explorer's per-extension app list. Load it
+  // while the menu is open so the first expand is already populated.
+  const openWithTarget =
+    menu?.entry && menu.entry.kind === "file" && !isArchivePath(menu.entry.path)
+      ? menu.entry.path
+      : null;
+
+  useEffect(() => {
+    if (!openWithTarget) {
+      setOpenWithApps([]);
+      setOpenWithLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setOpenWithApps([]);
+    setOpenWithLoading(true);
+    void api
+      .openWithApps(openWithTarget)
+      .then((apps) => {
+        if (!cancelled) {
+          setOpenWithApps(apps);
+          setOpenWithLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOpenWithApps([]);
+          setOpenWithLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [openWithTarget]);
+
+  useEffect(() => {
+    const paths = [
+      ...new Set(
+        openWithApps
+          .map((app) => app.icon)
+          .filter((path): path is string => Boolean(path)),
+      ),
+    ];
+    if (paths.length === 0) {
+      setOpenWithIcons({});
+      return;
+    }
+    let cancelled = false;
+    void api
+      .icons(paths, 32)
+      .then(({ icons }) => {
+        if (cancelled) return;
+        const next: Record<string, string> = {};
+        for (const [key, value] of Object.entries(icons)) {
+          if (value) next[key] = value;
+        }
+        setOpenWithIcons(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [openWithApps]);
 
   const pwshVersion = readPowershellVersion();
 
@@ -66,6 +179,9 @@ export function ContextMenuLayer() {
       openDialog({ kind: "properties", paths: targets });
     };
 
+    const currentFavorite = path
+      ? favoriteFolders.find((item) => samePath(item.path, path, platform))
+      : undefined;
     const entry = menu.entry;
     if (!entry) {
       const inArchive = isArchivePath(path);
@@ -118,12 +234,25 @@ export function ContextMenuLayer() {
           shortcut: "Ctrl+A",
           onSelect: selectAll,
         },
+        {
+          id: "canvas-favorite",
+          label: currentFavorite
+            ? "从收藏中移除当前文件夹"
+            : "将当前文件夹添加到收藏",
+          icon: <Star className="size-3.5" />,
+          disabled: !path || inArchive,
+          onSelect: () => {
+            if (!path) return;
+            if (currentFavorite) removeFavorite(currentFavorite.id);
+            else addFavorite(path);
+          },
+        },
         { id: "canvas-sep-2", separator: true },
         ...(selected.length > 0 && !isArchivePath(path)
           ? [
               {
                 id: "canvas-compress",
-                label: `压缩所选为 ZIP`,
+                label: `压缩所选…`,
                 icon: <PackageOpen className="size-3.5" />,
                 onSelect: () => void compressSelection(),
               } as MenuItem,
@@ -142,6 +271,22 @@ export function ContextMenuLayer() {
               } as MenuItem,
             ]
           : []),
+        {
+          id: "canvas-new-window",
+          label: "在新窗口中打开",
+          icon: <AppWindow className="size-3.5" />,
+          disabled: !path || inArchive,
+          onSelect: () => {
+            if (path) void openWindowAt(path);
+          },
+        },
+        {
+          id: "canvas-duplicates",
+          label: "查找重复文件…",
+          icon: <Copy className="size-3.5" />,
+          disabled: !path || inArchive,
+          onSelect: openDuplicates,
+        },
         {
           id: "canvas-terminal",
           label: "在此处打开终端",
@@ -198,6 +343,97 @@ export function ContextMenuLayer() {
       selected.includes(entry.path) && selected.length > 1
         ? selected
         : [entry.path];
+    const lookup = (target: string) =>
+      entries.find((item) => item.path === target) ??
+      results?.find((item) => item.path === target) ??
+      tagResults?.find((item) => item.path === target);
+    const targetEntries = targets.map(lookup);
+    const targetsKnown = targetEntries.every(Boolean);
+    const allReadonly =
+      targets.length === 1
+        ? entry.readonly
+        : targetsKnown && targetEntries.every((item) => item?.readonly);
+    const targetsInArchive = targets.some((target) => isArchivePath(target));
+    const sendToChildren: MenuItem[] =
+      sendToItems.length > 0
+        ? sendToItems.map((item, index) => ({
+            id: `send-to-${index}`,
+            label: item.name,
+            icon: <Send className="size-3.5" />,
+            onSelect: () => void sendTo(item.path, targets),
+          }))
+        : [
+            {
+              id: "send-to-empty",
+              label: "没有可用的发送目标",
+              disabled: true,
+            },
+          ];
+
+    const manageTags = () => {
+      try {
+        localStorage.setItem("oriel:pref-settings-section", "tags");
+      } catch {
+        // Settings still opens on its default page.
+      }
+      openSettings();
+    };
+
+    const tagChildren: MenuItem[] =
+      tagDefinitions.length > 0
+        ? [
+            ...tagDefinitions.map((tag) => {
+              const all = targets.every((path) =>
+                tagsForPath(tagAssignments, path).includes(tag.id),
+              );
+              return {
+                id: `tag-${tag.id}`,
+                label: tag.name,
+                icon: (
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: tag.color }}
+                  />
+                ),
+                checked: all,
+                keepOpen: true,
+                onSelect: () => {
+                  for (const path of targets) {
+                    const current = tagsForPath(
+                      useExplorer.getState().tagAssignments,
+                      path,
+                    );
+                    const next = all
+                      ? current.filter((id) => id !== tag.id)
+                      : current.includes(tag.id)
+                        ? current
+                        : [...current, tag.id];
+                    setEntryTags([path], next);
+                  }
+                },
+              } as MenuItem;
+            }),
+            { id: "tag-sep", separator: true } as MenuItem,
+            {
+              id: "tags-manage",
+              label: "管理标签…",
+              icon: <Settings2 className="size-3.5" />,
+              onSelect: manageTags,
+            } as MenuItem,
+          ]
+        : [
+            {
+              id: "tags-empty",
+              label: "还没有标签",
+              disabled: true,
+            } as MenuItem,
+            {
+              id: "tags-manage",
+              label: "管理标签…",
+              icon: <Settings2 className="size-3.5" />,
+              onSelect: manageTags,
+            } as MenuItem,
+          ];
 
     if (targets.length > 1) {
       return [
@@ -214,13 +450,71 @@ export function ContextMenuLayer() {
           shortcut: "Ctrl+I",
           onSelect: () => showInfo(targets),
         },
+        {
+          id: "tags",
+          label: "标签",
+          icon: <Tag className="size-3.5" />,
+          disabled: targetsInArchive,
+          children: tagChildren,
+        },
+        {
+          id: "readonly",
+          label: allReadonly ? "取消只读" : "设为只读",
+          icon: allReadonly ? (
+            <LockOpen className="size-3.5" />
+          ) : (
+            <Lock className="size-3.5" />
+          ),
+          disabled: targetsInArchive,
+          onSelect: () => void setReadonly(targets, !allReadonly),
+        },
+        ...(!targetsInArchive
+          ? [
+              {
+                id: "send-to",
+                label: "发送到",
+                icon: <Send className="size-3.5" />,
+                children: sendToChildren,
+              } as MenuItem,
+            ]
+          : []),
+        ...(targetsInArchive
+          ? [
+              {
+                id: "delete-archive",
+                label: `从压缩包删除（${targets.length} 项）`,
+                icon: <Trash2 className="size-3.5" />,
+                danger: true,
+                onSelect: () => {
+                  if (
+                    window.confirm(
+                      `确定从压缩包删除这 ${targets.length} 个项目吗？`,
+                    )
+                  ) {
+                    void deleteArchiveEntries(targets);
+                  }
+                },
+              } as MenuItem,
+            ]
+          : []),
         ...(targets.some((path) => !isArchivePath(path))
           ? [
               {
                 id: "compress",
-                label: `压缩为 ZIP（${targets.length} 个）`,
+                label: `压缩…（${targets.length} 个）`,
                 icon: <PackageOpen className="size-3.5" />,
                 onSelect: () => void compressSelection(),
+              } as MenuItem,
+            ]
+          : []),
+        ...(!targetsInArchive && targets.some(isImagePath)
+          ? [
+              {
+                id: "publish-image",
+                label: `发布到图床（${targets.filter(isImagePath).length} 张）`,
+                icon: <UploadCloud className="size-3.5" />,
+                onSelect: () =>
+                  void publishToImageBed(targets.filter(isImagePath)),
               } as MenuItem,
             ]
           : []),
@@ -230,6 +524,63 @@ export function ContextMenuLayer() {
     const isFolder = entry.kind === "directory";
     const insideArchive = isArchivePath(entry.path);
     const isArchiveFile = entry.kind === "file" && isBrowsableArchive(entry.ext);
+    const entryFavorite = favoriteFolders.find((item) =>
+      samePath(item.path, entry.path, platform),
+    );
+
+    const openWithChildren: MenuItem[] = [
+      ...openWithApps.flatMap((app, index) => {
+        const divider =
+          index > 0 &&
+          openWithApps[index - 1]?.recommended &&
+          !app.recommended
+            ? [{ id: "open-with-more", separator: true } as MenuItem]
+            : [];
+        return [
+          ...divider,
+          {
+            id: `open-with-${app.id}`,
+            label: app.name,
+            icon:
+              app.icon && openWithIcons[app.icon] ? (
+                <img
+                  src={openWithIcons[app.icon]}
+                  alt=""
+                  className="size-4 rounded-[3px] object-contain"
+                />
+              ) : (
+                <AppWindow className="size-3.5 text-muted" />
+              ),
+            onSelect: () => void openWith(entry.path, app.id),
+          } as MenuItem,
+        ];
+      }),
+      ...(openWithLoading && openWithApps.length === 0
+        ? [
+            {
+              id: "open-with-loading",
+              label: "正在查找应用…",
+              disabled: true,
+            } as MenuItem,
+          ]
+        : []),
+      ...(!openWithLoading && openWithApps.length === 0
+        ? [
+            {
+              id: "open-with-empty",
+              label: "没有可用的应用",
+              disabled: true,
+            } as MenuItem,
+          ]
+        : []),
+      { id: "open-with-sep", separator: true },
+      {
+        id: "open-with-picker",
+        label: "选择其他应用…",
+        icon: <AppWindow className="size-3.5" />,
+        onSelect: () => void openWith(entry.path),
+      },
+    ];
 
     const archiveItems: MenuItem[] = insideArchive
       ? [
@@ -274,6 +625,16 @@ export function ContextMenuLayer() {
         shortcut: "Enter",
         onSelect: () => void openEntry(entry),
       },
+      ...(isFolder && !insideArchive
+        ? [
+            {
+              id: "open-new-window",
+              label: "在新窗口中打开",
+              icon: <AppWindow className="size-3.5" />,
+              onSelect: () => void openWindowAt(entry.path),
+            } as MenuItem,
+          ]
+        : []),
       {
         id: "quick-look",
         label: "快速预览",
@@ -291,6 +652,87 @@ export function ContextMenuLayer() {
         shortcut: "Ctrl+I",
         onSelect: () => showInfo(targets),
       },
+      ...(isFolder && !insideArchive
+        ? [
+            {
+              id: "favorite",
+              label: entryFavorite ? "从边栏收藏中移除" : "添加到边栏收藏",
+              icon: <Star className="size-3.5" />,
+              onSelect: () => {
+                if (entryFavorite) removeFavorite(entryFavorite.id);
+                else addFavorite(entry.path);
+              },
+            } as MenuItem,
+          ]
+        : []),
+      {
+        id: "tags",
+        label: "标签",
+        icon: <Tag className="size-3.5" />,
+        disabled: insideArchive,
+        children: tagChildren,
+      },
+      ...(!insideArchive
+        ? [
+            {
+              id: "shortcut",
+              label: "创建快捷方式",
+              icon: <Link2 className="size-3.5" />,
+              onSelect: () => void createShortcut(entry.path),
+            } as MenuItem,
+            {
+              id: "readonly",
+              label: allReadonly ? "取消只读" : "设为只读",
+              icon: allReadonly ? (
+                <LockOpen className="size-3.5" />
+              ) : (
+                <Lock className="size-3.5" />
+              ),
+              onSelect: () => void setReadonly(targets, !allReadonly),
+            } as MenuItem,
+            ...(!isFolder
+              ? [
+                  {
+                    id: "open-with",
+                    label: "打开方式",
+                    icon: <AppWindow className="size-3.5" />,
+                    children: openWithChildren,
+                  } as MenuItem,
+                ]
+              : []),
+            {
+              id: "send-to",
+              label: "发送到",
+              icon: <Send className="size-3.5" />,
+              children: sendToChildren,
+            } as MenuItem,
+            {
+              id: "share",
+              label: "共享…",
+              icon: <Share2 className="size-3.5" />,
+              onSelect: () => void shareEntry(entry.path),
+            } as MenuItem,
+            {
+              id: "compress",
+              label: "压缩…",
+              icon: <PackageOpen className="size-3.5" />,
+              onSelect: () => {
+                selectOnly(entry.path);
+                void compressSelection();
+              },
+            } as MenuItem,
+            ...(!isFolder && isImagePath(entry.path)
+              ? [
+                  {
+                    id: "publish-image",
+                    label: "发布到图床…",
+                    icon: <UploadCloud className="size-3.5" />,
+                    onSelect: () => void publishToImageBed([entry.path]),
+                  } as MenuItem,
+                ]
+              : []),
+          ]
+        : []),
       ...(isFolder || insideArchive
         ? []
         : [
@@ -355,14 +797,30 @@ export function ContextMenuLayer() {
         onSelect: () => void reveal(entry.path),
       },
       { id: "sep-3", separator: true },
-      {
-        id: "delete",
-        label: "永久删除",
-        icon: <Trash2 className="size-3.5" />,
-        shortcut: "Shift+Delete",
-        danger: true,
-        onSelect: () => void removePaths(targets, true),
-      },
+      ...(insideArchive
+        ? [
+            {
+              id: "delete-archive",
+              label: "从压缩包删除",
+              icon: <Trash2 className="size-3.5" />,
+              danger: true,
+              onSelect: () => {
+                if (window.confirm("确定从压缩包删除这个项目吗？")) {
+                  void deleteArchiveEntries(targets);
+                }
+              },
+            } as MenuItem,
+          ]
+        : [
+            {
+              id: "delete",
+              label: "永久删除",
+              icon: <Trash2 className="size-3.5" />,
+              shortcut: "Shift+Delete",
+              danger: true,
+              onSelect: () => void removePaths(targets, true),
+            } as MenuItem,
+          ]),
       ...(isNativeShellAvailable()
         ? [
             { id: "sep-native", separator: true } as MenuItem,
@@ -402,6 +860,28 @@ export function ContextMenuLayer() {
     selectAll,
     openTerminal,
     startTransfer,
+    favoriteFolders,
+    addFavorite,
+    removeFavorite,
+    platform,
+    entries,
+    results,
+    tagResults,
+    openWithApps,
+    openWithLoading,
+    openWithIcons,
+    tagDefinitions,
+    tagAssignments,
+    setEntryTags,
+    publishToImageBed,
+    deleteArchiveEntries,
+    openSettings,
+    createShortcut,
+    setReadonly,
+    openWith,
+    shareEntry,
+    sendTo,
+    sendToItems,
   ]);
 
   if (!menu) return null;

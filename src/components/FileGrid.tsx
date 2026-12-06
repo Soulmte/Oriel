@@ -15,6 +15,7 @@ import { isTauri } from "../lib/window";
 import { useNativeDrag } from "../lib/nativeDrag";
 import { FileIcon, thumbnailFor } from "../lib/fileIcons";
 import { InlineRenameInput } from "./InlineRenameInput";
+import { TagDots } from "./TagDots";
 
 const GAP_X = 8;
 const GAP_Y = 12;
@@ -165,6 +166,13 @@ function GridTile({
         </span>
       </button>
 
+      <TagDots
+        path={entry.path}
+        size={5}
+        max={3}
+        className="absolute right-1.5 top-1.5 z-[5]"
+      />
+
       {itemCheckboxes && (
         <button
           type="button"
@@ -203,6 +211,7 @@ export function FileGrid({
 }) {
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
+  const foldersFirst = useExplorer((state) => state.foldersFirst);
   const path = useExplorer((state) => state.path);
   const selected = useExplorer((state) => state.selected);
   const selectOnly = useExplorer((state) => state.selectOnly);
@@ -221,8 +230,8 @@ export function FileGrid({
     () =>
       preserveOrder
         ? entries
-        : sortEntriesCached(entries, sortKey, sortDir),
-    [entries, preserveOrder, sortKey, sortDir],
+        : sortEntriesCached(entries, sortKey, sortDir, foldersFirst),
+    [entries, preserveOrder, sortKey, sortDir, foldersFirst],
   );
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 

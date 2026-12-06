@@ -260,7 +260,7 @@ export function TabBar({ inline = false }: { inline?: boolean }) {
         type="button"
         aria-label="新建标签页"
         title="新建标签页 (Ctrl+T)"
-        onClick={() => openTab()}
+        onClick={() => void openTab()}
         className={clsx(
           "grid size-6 shrink-0 place-items-center rounded-[6px] text-mac-muted outline-none transition-colors hover:bg-black/[0.06] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.09]",
           inline ? "my-1" : "mb-1 self-center",

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-use oriel_core::{clipboard, entry, fsops, paths};
+use oriel_core::{actions, clipboard, entry, fsops, paths};
 
 use crate::tasks;
 use crate::{ApiResult, AppState, CoreError};
@@ -85,6 +85,13 @@ pub struct TransferBody {
 #[serde(rename_all = "camelCase")]
 pub struct OnePathBody {
     pub path: Option<String>,
+    /// Optional handler id from `/fs/open-with/apps`.
+    pub handler: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct OpenWithQuery {
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -93,6 +100,18 @@ pub struct TerminalBody {
     pub path: Option<String>,
     /// powershell5 / powershell7 / cmd / cmd-admin
     pub shell: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ReadonlyBody {
+    pub paths: Option<Vec<String>>,
+    pub readonly: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct SendToBody {
+    pub target: Option<String>,
+    pub paths: Option<Vec<String>>,
 }
 
 fn require_path(value: Option<String>) -> ApiResult<String> {
@@ -369,6 +388,71 @@ pub async fn terminal(Json(body): Json<TerminalBody>) -> ApiResult<Json<Value>> 
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "powershell5".to_string());
     tokio::task::spawn_blocking(move || fsops::open_terminal(&target, &shell))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn create_shortcut(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
+    let target = require_path(body.path)?;
+    let created = tokio::task::spawn_blocking(move || actions::create_shortcut(&target))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "path": created })))
+}
+
+pub async fn set_readonly(Json(body): Json<ReadonlyBody>) -> ApiResult<Json<Value>> {
+    let targets = body.paths.unwrap_or_default();
+    let readonly = body.readonly.unwrap_or(true);
+    let changed = tokio::task::spawn_blocking(move || {
+        actions::set_readonly(&targets, readonly)
+    })
+    .await
+    .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "changed": changed })))
+}
+
+pub async fn open_with_apps(
+    axum::extract::Query(query): axum::extract::Query<OpenWithQuery>,
+) -> ApiResult<Json<Value>> {
+    let target = require_path(query.path)?;
+    let apps = tokio::task::spawn_blocking(move || actions::open_with_apps(&target))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!(apps)))
+}
+
+pub async fn open_with(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
+    let target = require_path(body.path)?;
+    let handler = body.handler.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        if handler.trim().is_empty() {
+            actions::open_with(&target)
+        } else {
+            actions::open_with_app(&target, &handler)
+        }
+    })
+    .await
+    .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn share(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
+    let target = require_path(body.path)?;
+    let verb = tokio::task::spawn_blocking(move || actions::share(&target))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true, "verb": verb })))
+}
+
+pub async fn send_to_items() -> ApiResult<Json<Value>> {
+    Ok(Json(json!(actions::send_to_items())))
+}
+
+pub async fn send_to(Json(body): Json<SendToBody>) -> ApiResult<Json<Value>> {
+    let target = require_path(body.target)?;
+    let selected = body.paths.unwrap_or_default();
+    tokio::task::spawn_blocking(move || actions::send_to(&target, &selected))
         .await
         .map_err(|error| CoreError::internal(error.to_string()))??;
     Ok(Json(json!({ "ok": true })))

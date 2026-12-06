@@ -4,7 +4,7 @@
  */
 
 export const APP_NAME = "Oriel";
-export const APP_VERSION = "0.3.1";
+export const APP_VERSION = "0.4.0";
 export const DEFAULT_API_PORT = 8787;
 export const DEFAULT_API_BASE_URL = `http://127.0.0.1:${DEFAULT_API_PORT}`;
 
@@ -13,7 +13,7 @@ export const GITHUB_URL = "https://github.com/Soulmte/Oriel";
 export const GITEE_URL = "https://gitee.com/rain-drops/oriel";
 
 export type EntryKind = "file" | "directory";
-export type ViewMode = "grid" | "list";
+export type ViewMode = "grid" | "list" | "column" | "gallery";
 export type SortKey = "name" | "date" | "size" | "kind";
 export type SortDirection = "asc" | "desc";
 export type DriveKind = "fixed" | "removable" | "network" | "unknown";

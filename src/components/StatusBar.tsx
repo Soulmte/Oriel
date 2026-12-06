@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { clsx } from "clsx";
 import { SFXmark } from "sf-symbols-lib/dualtone";
 import { formatBytes, startsWithPath } from "../lib/format";
+import { filterEntriesByTags } from "../lib/tags";
 import { SelectionActions } from "./SelectionActions";
 
 export function StatusBar() {
@@ -27,8 +28,28 @@ export function StatusBar() {
   const toggleOperations = useExplorer((state) => state.toggleOperations);
   const operationsOpen = useExplorer((state) => state.operationsOpen);
   const taskSpeeds = useExplorer((state) => state.taskSpeeds);
+  const tagAssignments = useExplorer((state) => state.tagAssignments);
+  const tagFilter = useExplorer((state) => state.tagFilter);
+  const tagResults = useExplorer((state) => state.tagResults);
 
-  const count = query.trim() ? results?.length ?? 0 : entries.length;
+  const visibleEntries = useMemo(
+    () => filterEntriesByTags(entries, tagAssignments, tagFilter),
+    [entries, tagAssignments, tagFilter],
+  );
+  const visibleResults = useMemo(
+    () =>
+      results
+        ? filterEntriesByTags(results, tagAssignments, tagFilter)
+        : null,
+    [results, tagAssignments, tagFilter],
+  );
+
+  const tagMode = !query.trim() && tagFilter.length > 0;
+  const count = query.trim()
+    ? visibleResults?.length ?? 0
+    : tagMode
+      ? tagResults?.length ?? 0
+      : visibleEntries.length;
 
   const currentDrive = useMemo(
     () =>
@@ -41,7 +62,12 @@ export function StatusBar() {
   const selection = useMemo(() => {
     if (selected.length === 0) return null;
 
-    const source = query.trim() && results ? results : entries;
+    const source =
+      query.trim() && visibleResults
+        ? visibleResults
+        : tagMode && tagResults
+          ? tagResults
+          : visibleEntries;
     const picked = new Set(selected);
     let bytes = 0;
     let folders = 0;
@@ -62,7 +88,15 @@ export function StatusBar() {
     }
 
     return { bytes, folders, files, unknown };
-  }, [entries, folderSizes, query, results, selected]);
+  }, [
+    folderSizes,
+    query,
+    selected,
+    tagMode,
+    tagResults,
+    visibleEntries,
+    visibleResults,
+  ]);
 
   const runningTask = useMemo(
     () =>

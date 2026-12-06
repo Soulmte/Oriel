@@ -324,11 +324,16 @@ pub fn file_name_of(target: &str) -> String {
         .unwrap_or_else(|| target.to_string())
 }
 
-pub fn extension_of(name: &str) -> String {
+/// Extension without allocating; case is preserved for cheap comparisons.
+pub fn extension_str(name: &str) -> &str {
     match name.rfind('.') {
-        Some(0) | None => String::new(),
-        Some(index) => name[index + 1..].to_ascii_lowercase(),
+        Some(0) | None => "",
+        Some(index) => &name[index + 1..],
     }
+}
+
+pub fn extension_of(name: &str) -> String {
+    extension_str(name).to_ascii_lowercase()
 }
 
 /// Components of a path, used by the search walker.

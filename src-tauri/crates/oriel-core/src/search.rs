@@ -15,13 +15,15 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::entry::{enumerate, Entry};
-use crate::paths::{extension_of, join, root_of};
+use crate::paths::{extension_str, join, root_of};
 
 pub const SEARCH_RESULT_LIMIT: usize = 500;
 /// The streaming route can afford a deeper list than the one-shot helper.
 pub const STREAM_RESULT_LIMIT: usize = 20_000;
 pub const MAX_SCAN_ENTRIES: usize = 5_000_000;
 pub const SEARCH_BUDGET: Duration = Duration::from_millis(10_000);
+/// Maximum time a found entry may sit in a worker's buffer before streaming.
+const MATCH_FLUSH_INTERVAL: Duration = Duration::from_millis(60);
 
 /// Folders that are never worth walking and usually deny access anyway.
 const SKIP_NAMES: [&str; 4] = [
@@ -52,6 +54,10 @@ pub struct SearchOptions {
     pub show_hidden: bool,
     pub limit: usize,
     pub budget: Duration,
+    /// When searching a whole volume, walk this folder before the rest of the
+    /// root. The current folder's results then arrive first without being
+    /// scanned twice.
+    pub priority: Option<String>,
 }
 
 impl Default for SearchOptions {
@@ -60,6 +66,7 @@ impl Default for SearchOptions {
             show_hidden: false,
             limit: SEARCH_RESULT_LIMIT,
             budget: SEARCH_BUDGET,
+            priority: None,
         }
     }
 }
@@ -163,7 +170,13 @@ impl Filters {
             let kind_ok = self.kinds.iter().any(|kind| match kind {
                 Kind::Folder => is_dir,
                 Kind::File => !is_dir,
-                _ => !is_dir && kind.extensions().contains(&ext),
+                _ => {
+                    !is_dir
+                        && kind
+                            .extensions()
+                            .iter()
+                            .any(|known| known.eq_ignore_ascii_case(ext))
+                }
             });
             if !kind_ok {
                 return false;
@@ -171,7 +184,12 @@ impl Filters {
         }
 
         if !self.exts.is_empty() {
-            if is_dir || !self.exts.iter().any(|item| item == ext) {
+            if is_dir
+                || !self
+                    .exts
+                    .iter()
+                    .any(|item| item.eq_ignore_ascii_case(ext))
+            {
                 return false;
             }
         }
@@ -232,6 +250,12 @@ impl Matcher {
             self.needles
                 .iter()
                 .all(|needle| contains_ascii_ci(name, needle))
+        } else if name.is_ascii() {
+            // An ASCII file name cannot contain a non-ASCII needle; avoid the
+            // lower-case allocation for the common case.
+            self.needles
+                .iter()
+                .all(|needle| needle.is_ascii() && contains_ascii_ci(name, needle))
         } else {
             let lower = name.to_lowercase();
             self.needles
@@ -251,9 +275,15 @@ impl Matcher {
     /// `2024 报告` should find `2024\报告.docx`: with two or more tokens the
     /// folder names may satisfy some of them, so match against the whole path.
     fn matches_path(&self, dir_lower: &str, name: &str) -> bool {
-        let name_lower = name.to_lowercase();
+        let name_lower = (!name.is_ascii()).then(|| name.to_lowercase());
         self.needles.iter().all(|needle| {
-            dir_lower.contains(needle.as_str()) || name_lower.contains(needle.as_str())
+            if dir_lower.contains(needle.as_str()) {
+                return true;
+            }
+            match name_lower {
+                Some(ref lower) => lower.contains(needle.as_str()),
+                None => needle.is_ascii() && contains_ascii_ci(name, needle),
+            }
         })
     }
 }
@@ -336,6 +366,29 @@ impl Query {
             matcher: Matcher::new(&words.join(" ")),
             filters,
         })
+    }
+
+    /// Lower-cased free-text tokens, for the optional FTS candidate source.
+    pub fn tokens(&self) -> &[String] {
+        &self.matcher.needles
+    }
+
+    pub fn filters_match(
+        &self,
+        is_dir: bool,
+        size: u64,
+        mtime_ms: i64,
+        ext: &str,
+    ) -> bool {
+        self.filters.matches(is_dir, size, mtime_ms, ext)
+    }
+
+    pub fn name_matches(&self, name: &str) -> bool {
+        self.matcher.matches(name)
+    }
+
+    pub fn path_matches(&self, dir_lower: &str, name: &str) -> bool {
+        self.matcher.matches_path(dir_lower, name)
     }
 }
 
@@ -611,6 +664,11 @@ fn parse_date_filter(value: &str) -> Option<DateRange> {
     })
 }
 
+fn same_directory(left: &str, right: &str) -> bool {
+    left.trim_end_matches(['\\', '/'])
+        .eq_ignore_ascii_case(right.trim_end_matches(['\\', '/']))
+}
+
 struct Shared {
     queue: Mutex<VecDeque<String>>,
     scanned: AtomicUsize,
@@ -622,6 +680,9 @@ struct Shared {
     stop: AtomicBool,
     query: Query,
     root: String,
+    /// Folder already seeded at the front of the queue; the root walk skips
+    /// this subtree so it is not scanned twice.
+    priority: Option<String>,
     show_hidden: bool,
     limit: usize,
     deadline: Instant,
@@ -674,7 +735,16 @@ pub fn run_search(
     };
 
     let deadline = Instant::now() + options.budget;
+    let priority = options
+        .priority
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !same_directory(value, root))
+        .map(|value| value.trim_end_matches('\\').to_string());
     let mut queue = VecDeque::new();
+    if let Some(priority) = priority.as_deref() {
+        queue.push_back(priority.to_string());
+    }
     queue.push_back(root.to_string());
 
     let shared = Arc::new(Shared {
@@ -688,6 +758,7 @@ pub fn run_search(
         stop: AtomicBool::new(false),
         query: parsed,
         root: root.to_string(),
+        priority,
         show_hidden: options.show_hidden,
         limit: options.limit.max(1),
         deadline,
@@ -695,10 +766,19 @@ pub fn run_search(
     });
 
     let (sender, receiver) = mpsc::channel::<SearchEvent>();
-    let workers = std::thread::available_parallelism()
-        .map(|value| value.get())
-        .unwrap_or(4)
-        .clamp(2, 16);
+    // Directory enumeration is I/O bound; a moderate pool often beats one
+    // thread per core on a single SSD. The environment override is for
+    // benchmarking and power users.
+    let workers = std::env::var("ORIEL_SEARCH_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|value| value.get())
+                .unwrap_or(4)
+                .clamp(2, 16)
+        });
 
     let mut handles = Vec::with_capacity(workers);
     for _ in 0..workers {
@@ -770,113 +850,189 @@ pub fn run_search(
     }
 }
 
+/// Send whatever is buffered. Called on a timer as well as at the batch size,
+/// so a rare query shows its first hit immediately instead of waiting for the
+/// whole walk to finish.
+fn flush_matches(
+    batch: &mut Vec<Entry>,
+    path_batch: &mut Vec<Entry>,
+    sender: &mpsc::Sender<SearchEvent>,
+    last_flush: &mut Instant,
+) {
+    if !batch.is_empty() {
+        let _ = sender.send(SearchEvent::Matches(std::mem::take(batch)));
+    }
+    if !path_batch.is_empty() {
+        let _ = sender.send(SearchEvent::PathMatches(std::mem::take(path_batch)));
+    }
+    *last_flush = Instant::now();
+}
+
 fn worker(shared: Arc<Shared>, sender: mpsc::Sender<SearchEvent>) {
     let mut batch: Vec<Entry> = Vec::new();
     let mut path_batch: Vec<Entry> = Vec::new();
     let mut since_progress = 0usize;
+    let mut last_flush = Instant::now();
+    let mut directories: Vec<String> = Vec::with_capacity(4);
+    let mut subdirectories: Vec<String> = Vec::new();
 
     loop {
         if shared.should_stop() {
             break;
         }
 
-        let next = {
+        // Taking a few directories per lock keeps 16 workers from contending on
+        // the shared queue once the walk reaches many small folders.
+        directories.clear();
+        {
             let mut queue = match shared.queue.lock() {
                 Ok(queue) => queue,
                 Err(_) => break,
             };
-            queue.pop_front()
-        };
-
-        let directory = match next {
-            Some(directory) => directory,
-            None => break,
-        };
-
-        let raw = match enumerate(&directory) {
-            Ok(entries) => entries,
-            Err(_) => continue,
-        };
-
-        shared.scanned.fetch_add(raw.len(), Ordering::Relaxed);
-        since_progress += raw.len();
-
-        // Multi-token queries may match through the folder names, so the path is
-        // lowercased once per directory instead of once per entry.
-        let relative_dir = shared.query.matcher.path_fallback().then(|| {
-            directory
-                .strip_prefix(shared.root.as_str())
-                .unwrap_or(&directory)
-                .to_lowercase()
-        });
-        let check_path = relative_dir
-            .as_deref()
-            .is_some_and(|dir| shared.query.matcher.touches_dir(dir));
-
-        let mut subdirectories: Vec<String> = Vec::new();
-        for item in &raw {
-            if item.is_dir() && !item.is_link() {
-                let lower = item.name.to_ascii_lowercase();
-                if !SKIP_NAMES.contains(&lower.as_str()) {
-                    subdirectories.push(join(&directory, &item.name));
+            for _ in 0..2 {
+                match queue.pop_front() {
+                    Some(directory) => directories.push(directory),
+                    None => break,
                 }
             }
-            if item.is_hidden() && !shared.show_hidden {
-                continue;
-            }
+        }
+        if directories.is_empty() {
+            break;
+        }
 
-            let ext = if shared.query.filters.needs_ext() && !item.is_dir() {
-                extension_of(&item.name)
-            } else {
-                String::new()
-            };
-            if !shared
-                .query
-                .filters
-                .matches(item.is_dir(), item.size, item.mtime_ms, &ext)
-            {
-                continue;
-            }
-
-            let name_hit = shared.query.matcher.matches(&item.name);
-            let path_hit = !name_hit
-                && check_path
-                && relative_dir
-                    .as_deref()
-                    .is_some_and(|dir| shared.query.matcher.matches_path(dir, &item.name));
-            if !name_hit && !path_hit {
-                continue;
-            }
-
-            if path_hit {
-                let next = shared.path_found.fetch_add(1, Ordering::Relaxed) + 1;
-                if next <= shared.limit {
-                    path_batch.push(item.to_entry(&directory));
-                    if path_batch.len() >= 16 {
-                        let _ =
-                            sender.send(SearchEvent::PathMatches(std::mem::take(&mut path_batch)));
-                    }
-                } else {
-                    shared.path_overflow.store(true, Ordering::Relaxed);
-                }
-                continue;
-            }
-
-            let next = shared.name_found.fetch_add(1, Ordering::Relaxed) + 1;
-            if next > shared.limit {
-                shared.stop.store(true, Ordering::Relaxed);
+        let mut stopped = false;
+        for directory in directories.drain(..) {
+            if shared.should_stop() {
+                stopped = true;
                 break;
             }
-            batch.push(item.to_entry(&directory));
-            if batch.len() >= 16 {
-                let _ = sender.send(SearchEvent::Matches(std::mem::take(&mut batch)));
+
+            let raw = match enumerate(&directory) {
+                Ok(entries) => entries,
+                Err(_) => continue,
+            };
+            shared.scanned.fetch_add(raw.len(), Ordering::Relaxed);
+            since_progress += raw.len();
+
+            // Multi-token queries may match through the folder names, so the
+            // path is lowercased once per directory, not once per entry.
+            let relative_dir = shared.query.matcher.path_fallback().then(|| {
+                directory
+                    .strip_prefix(shared.root.as_str())
+                    .unwrap_or(&directory)
+                    .to_lowercase()
+            });
+            let check_path = relative_dir
+                .as_deref()
+                .is_some_and(|dir| shared.query.matcher.touches_dir(dir));
+
+            for (index, item) in raw.iter().enumerate() {
+                let is_dir = item.is_dir();
+                let hidden = item.is_hidden();
+                if is_dir && !item.is_link() && (!hidden || shared.show_hidden) {
+                    if !SKIP_NAMES
+                        .iter()
+                        .any(|skip| item.name.eq_ignore_ascii_case(skip))
+                    {
+                        let child = join(&directory, &item.name);
+                        if !shared
+                            .priority
+                            .as_deref()
+                            .is_some_and(|skip| same_directory(&child, skip))
+                        {
+                            subdirectories.push(child);
+                        }
+                    }
+                }
+                if hidden && !shared.show_hidden {
+                    continue;
+                }
+
+                let ext = if shared.query.filters.needs_ext() && !is_dir {
+                    extension_str(&item.name)
+                } else {
+                    ""
+                };
+                if !shared
+                    .query
+                    .filters
+                    .matches(is_dir, item.size, item.mtime_ms, ext)
+                {
+                    continue;
+                }
+
+                let name_hit = shared.query.matcher.matches(&item.name);
+                let path_hit = !name_hit
+                    && check_path
+                    && relative_dir.as_deref().is_some_and(|dir| {
+                        shared.query.matcher.matches_path(dir, &item.name)
+                    });
+                if !name_hit && !path_hit {
+                    continue;
+                }
+
+                if path_hit {
+                    let next = shared.path_found.fetch_add(1, Ordering::Relaxed) + 1;
+                    if next <= shared.limit {
+                        path_batch.push(item.to_entry(&directory));
+                        if path_batch.len() >= 16 {
+                            let _ = sender
+                                .send(SearchEvent::PathMatches(std::mem::take(&mut path_batch)));
+                        }
+                    } else {
+                        shared.path_overflow.store(true, Ordering::Relaxed);
+                    }
+                    continue;
+                }
+
+                let next = shared.name_found.fetch_add(1, Ordering::Relaxed) + 1;
+                if next > shared.limit {
+                    shared.stop.store(true, Ordering::Relaxed);
+                    stopped = true;
+                    break;
+                }
+                batch.push(item.to_entry(&directory));
+                if batch.len() >= 16 {
+                    let _ = sender.send(SearchEvent::Matches(std::mem::take(&mut batch)));
+                    last_flush = Instant::now();
+                }
+
+                // A rare match inside a huge directory must not wait for the
+                // next batch or the end of the walk.
+                if index % 512 == 511
+                    && last_flush.elapsed() >= MATCH_FLUSH_INTERVAL
+                {
+                    flush_matches(
+                        &mut batch,
+                        &mut path_batch,
+                        &sender,
+                        &mut last_flush,
+                    );
+                }
+            }
+
+            if last_flush.elapsed() >= MATCH_FLUSH_INTERVAL {
+                flush_matches(
+                    &mut batch,
+                    &mut path_batch,
+                    &sender,
+                    &mut last_flush,
+                );
+            }
+
+            if stopped {
+                break;
             }
         }
 
         if !subdirectories.is_empty() {
             if let Ok(mut queue) = shared.queue.lock() {
-                queue.extend(subdirectories);
+                queue.extend(subdirectories.drain(..));
             }
+        }
+
+        if stopped {
+            break;
         }
 
         if since_progress >= 1_500 {
@@ -893,12 +1049,7 @@ fn worker(shared: Arc<Shared>, sender: mpsc::Sender<SearchEvent>) {
         }
     }
 
-    if !batch.is_empty() {
-        let _ = sender.send(SearchEvent::Matches(batch));
-    }
-    if !path_batch.is_empty() {
-        let _ = sender.send(SearchEvent::PathMatches(path_batch));
-    }
+    flush_matches(&mut batch, &mut path_batch, &sender, &mut last_flush);
     let _ = sender.send(SearchEvent::Progress(
         shared.scanned.load(Ordering::Relaxed),
     ));

@@ -25,6 +25,12 @@ const CACHE_TTL: Duration = Duration::from_secs(30);
 
 static CACHE: Mutex<Option<(Instant, Vec<Drive>)>> = Mutex::new(None);
 
+/// Whether the root is a local fixed drive. Only these are indexed; removable
+/// and network drives keep using the live walker.
+pub fn is_fixed(root: &str) -> bool {
+    drive_kind(root) == "fixed"
+}
+
 fn drive_kind(root: &str) -> &'static str {
     let wide = wide_path(root);
     // GetDriveTypeW codes: 2 removable, 3 fixed, 4 network (DRIVE_* live in

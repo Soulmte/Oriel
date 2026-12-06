@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { EntryDto } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
 import { EDIT_PATH_EVENT } from "../lib/pathEvents";
+import { openWindowAt } from "../lib/window";
 
 /** Finder-style type-ahead: printable keys accumulate for a moment. */
 let typeAheadBuffer = "";
@@ -12,7 +13,8 @@ function findEntry(entryPath: string | undefined): EntryDto | undefined {
   const state = useExplorer.getState();
   return (
     state.entries.find((entry) => entry.path === entryPath) ??
-    state.results?.find((entry) => entry.path === entryPath)
+    state.results?.find((entry) => entry.path === entryPath) ??
+    state.tagResults?.find((entry) => entry.path === entryPath)
   );
 }
 
@@ -54,6 +56,10 @@ export function useShortcuts() {
       }
 
       if (state.dialog) return;
+
+      // A gallery slideshow runs fullscreen and handles its own keys (arrows,
+      // Space, Escape). Do not let the file shortcuts act behind it.
+      if (document.body.dataset.slideshow) return;
 
       // Quick Look's capture listener already consumed this key (it handles
       // Space and Escape itself while open). Acting again would toggle the
@@ -103,13 +109,34 @@ export function useShortcuts() {
         return;
       }
 
+      if (state.route === "duplicates") {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          state.closeDuplicates();
+        }
+        return;
+      }
+
+      if (state.route === "imagebed") {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          state.closeImageBed();
+        }
+        return;
+      }
+
       // Split view owns its own selection, navigation and menus. Let the
       // focused pane handle the key; only global actions above still apply.
       if (state.layout !== "1") return;
 
+      if (ctrl && key === "n" && !event.shiftKey) {
+        event.preventDefault();
+        if (state.path) void openWindowAt(state.path);
+        return;
+      }
       if (ctrl && key === "t") {
         event.preventDefault();
-        state.openTab();
+        void state.openTab();
         return;
       }
       if (ctrl && key === "w") {
@@ -186,6 +213,7 @@ export function useShortcuts() {
         if (state.contextMenu) state.setContextMenu(null);
         else if (state.query) state.clearSearch();
         else if (state.quickLookOpen) state.setQuickLookOpen(false);
+        else if (state.tagFilter.length > 0) state.clearTagFilter();
         else if (state.previewOpen) state.setPreviewOpen(false);
         else state.clearSelection();
         return;
@@ -341,7 +369,10 @@ export function useShortcuts() {
 
       if (event.key === "Backspace") {
         event.preventDefault();
-        state.goUp();
+        // The tag view is a library-wide query; going “up” from the folder
+        // behind it would be a surprise. Leave the tag filter instead.
+        if (state.tagFilter.length > 0) state.clearTagFilter();
+        else state.goUp();
         return;
       }
 

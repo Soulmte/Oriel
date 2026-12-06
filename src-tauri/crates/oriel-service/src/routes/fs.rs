@@ -18,7 +18,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::ReaderStream;
 
 use oriel_core::entry::Entry;
-use oriel_core::{drives, entry, info, paths, search};
+use oriel_core::{drives, entry, info, paths, search, search_index};
 
 use crate::archive;
 use crate::{ApiResult, CoreError};
@@ -55,6 +55,12 @@ pub struct SizesBody {
     pub paths: Option<Vec<String>>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct IndexBuildBody {
+    pub root: Option<String>,
+    pub all: Option<bool>,
+}
+
 fn flag(value: Option<&String>) -> bool {
     matches!(value.map(|text| text.as_str()), Some("1") | Some("true"))
 }
@@ -67,6 +73,26 @@ async fn blocking<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -
 
 fn target_of(query: &PathQuery) -> ApiResult<String> {
     Ok(paths::normalize_path(query.path.as_deref())?)
+}
+
+/// Whether `target` is `root` or lives below it, ignoring case and trailing
+/// separators. Used to give the current folder priority inside a drive walk.
+fn path_under(target: &str, root: &str) -> bool {
+    let target = target.trim_end_matches(['\\', '/']);
+    let root = root.trim_end_matches(['\\', '/']);
+    if root.len() > target.len() {
+        return false;
+    }
+    if !target
+        .get(..root.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(root))
+    {
+        return false;
+    }
+    match target.as_bytes().get(root.len()) {
+        None => true,
+        Some(separator) => matches!(*separator, b'\\' | b'/'),
+    }
 }
 
 pub async fn list(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
@@ -249,17 +275,40 @@ pub async fn search(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
         return Err(CoreError::bad_request("NOT_A_DIRECTORY", "搜索起点必须是文件夹").into());
     }
 
-    let options = search::SearchOptions {
-        show_hidden: flag(query.show_hidden.as_ref()),
-        limit: query.limit.unwrap_or(search::SEARCH_RESULT_LIMIT as u32) as usize,
-        budget: Duration::from_millis(query.budget_ms.unwrap_or(20_000)),
-    };
     let root = match query.scope.as_deref() {
         Some("disk") => search::disk_root_for(&target),
         _ => target.clone(),
     };
+    let options = search::SearchOptions {
+        show_hidden: flag(query.show_hidden.as_ref()),
+        limit: query.limit.unwrap_or(search::SEARCH_RESULT_LIMIT as u32) as usize,
+        budget: Duration::from_millis(query.budget_ms.unwrap_or(20_000)),
+        priority: Some(target.clone()),
+    };
+    let index_scope = query.scope.as_deref() == Some("disk");
+    if index_scope {
+        if let Some(result) = search_index::manager().fast_query(
+            &root,
+            &text,
+            options.show_hidden,
+            options.limit,
+        ) {
+            return Ok(Json(json!({
+                "path": target,
+                "query": text,
+                "entries": result.entries,
+                "truncated": result.truncated,
+                "scanned": 0,
+                "timedOut": false,
+            })));
+        }
+    }
     let query_text = text.clone();
+    let build_root = root.clone();
     let summary = blocking(move || search::search(&root, &query_text, options)).await?;
+    if index_scope {
+        let _ = search_index::manager().ensure_build(&build_root);
+    }
     Ok(Json(json!({
         "path": target,
         "query": text,
@@ -267,6 +316,29 @@ pub async fn search(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
         "truncated": summary.truncated,
         "scanned": summary.scanned,
         "timedOut": summary.timed_out,
+    })))
+}
+
+pub async fn index_status() -> ApiResult<Json<Value>> {
+    Ok(Json(json!({
+        "volumes": search_index::manager().statuses()
+    })))
+}
+
+pub async fn index_build(Json(body): Json<IndexBuildBody>) -> ApiResult<Json<Value>> {
+    let roots: Vec<String> = if let Some(root) = body.root.as_deref() {
+        vec![paths::normalize(root)?]
+    } else {
+        drives::list(false)
+            .into_iter()
+            .map(|drive| drive.path)
+            .collect()
+    };
+    for root in &roots {
+        let _ = search_index::manager().ensure_build(root);
+    }
+    Ok(Json(json!({
+        "volumes": search_index::manager().statuses()
     })))
 }
 
@@ -315,6 +387,7 @@ pub async fn search_stream(
         // cancel, so a longer budget beats returning an incomplete list after
         // ten seconds. Typing another character aborts the previous run.
         budget: Duration::from_millis(query.budget_ms.unwrap_or(45_000).clamp(500, 120_000)),
+        priority: None,
     };
 
     let roots: Vec<String> = match query.scope.as_deref() {
@@ -330,7 +403,13 @@ pub async fn search_stream(
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_for_worker = Arc::clone(&cancel);
     let path_for_done = target.clone();
+    let target_for_priority = target.clone();
     let query_for_done = text.clone();
+    let show_hidden = options.show_hidden;
+    let index_scope = matches!(
+        query.scope.as_deref(),
+        Some("disk") | Some("all")
+    );
 
     std::thread::spawn(move || {
         let mut total = 0usize;
@@ -353,6 +432,35 @@ pub async fn search_stream(
             }
             let mut remaining = options.clone();
             remaining.limit = options.limit.saturating_sub(total).max(1);
+            // Start the drive walk at the folder the user is looking at; the
+            // walker skips that subtree when it reaches it from the root.
+            remaining.priority = path_under(&target_for_priority, &root)
+                .then(|| target_for_priority.clone());
+
+            // Whole-volume name searches go through the persistent FTS index
+            // when it is ready; short tokens and hidden searches fall through.
+            if index_scope {
+                if let Some(result) = search_index::manager().fast_query(
+                    &root,
+                    &query_for_done,
+                    show_hidden,
+                    remaining.limit,
+                ) {
+                    let count = result.entries.len();
+                    total += count;
+                    scanned += count;
+                    truncated |= result.truncated || count >= remaining.limit;
+                    limit_reached |= count >= remaining.limit;
+                    let sender = sender.clone();
+                    for chunk in result.entries.chunks(400) {
+                        let _ = sender.blocking_send(SearchMessage::Matches(
+                            chunk.to_vec(),
+                        ));
+                    }
+                    continue;
+                }
+            }
+
             let query = query_for_done.clone();
             let sender = sender.clone();
             let summary = search::run_search(
@@ -378,6 +486,11 @@ pub async fn search_stream(
             scan_capped |= summary.scan_capped;
             limit_reached |= summary.limit_reached;
             path_overflow |= summary.path_overflow;
+            if index_scope {
+                // The first slow search pays for the index; the next one uses
+                // it. The build runs in the background and is idempotent.
+                let _ = search_index::manager().ensure_build(&root);
+            }
         }
 
         let _ = sender.blocking_send(SearchMessage::Done {

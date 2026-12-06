@@ -16,6 +16,7 @@ import {
 } from "../lib/format";
 import { renderTokens, syntaxLanguage, tokenizeCode } from "../lib/codeHighlight";
 import { Markdown } from "../lib/markdown";
+import { filterEntriesByTags } from "../lib/tags";
 import {
   ALPHA_IMAGE_EXTENSIONS,
   AUDIO_EXTENSIONS,
@@ -26,9 +27,11 @@ import {
   MAX_PREVIEW_CHARS,
   OFFICE_TEXT_EXTS,
   PPTX_EXTS,
+  SPREADSHEET_EXTS,
   VIDEO_EXTENSIONS,
 } from "../lib/previewFormats";
 import { fitPptxStage, PPTX_MAX_BYTES, PPTX_RENDER_WIDTH, type PptxViewer } from "../lib/pptxPreview";
+import { SpreadsheetPreview } from "./SpreadsheetPreview";
 
 function formatDuration(seconds: number): string {
   const total = Math.round(seconds);
@@ -58,6 +61,10 @@ export function QuickLook() {
   const query = useExplorer((state) => state.query);
   const sortKey = useExplorer((state) => state.sortKey);
   const sortDir = useExplorer((state) => state.sortDir);
+  const foldersFirst = useExplorer((state) => state.foldersFirst);
+  const tagAssignments = useExplorer((state) => state.tagAssignments);
+  const tagFilter = useExplorer((state) => state.tagFilter);
+  const tagResults = useExplorer((state) => state.tagResults);
   const route = useExplorer((state) => state.route);
   const layout = useExplorer((state) => state.layout);
   const shellIcons = useExplorer((state) => state.shellIcons);
@@ -65,9 +72,28 @@ export function QuickLook() {
   const selectOnly = useExplorer((state) => state.selectOnly);
 
   const sorted = useMemo(() => {
-    const source = query.trim() && results ? results : entries;
-    return sortEntriesCached(source, sortKey, sortDir);
-  }, [entries, results, query, sortKey, sortDir]);
+    const source = query.trim()
+      ? results ?? []
+      : tagFilter.length > 0
+        ? tagResults ?? []
+        : entries;
+    const filtered = filterEntriesByTags(
+      source,
+      tagAssignments,
+      tagFilter,
+    );
+    return sortEntriesCached(filtered, sortKey, sortDir, foldersFirst);
+  }, [
+    entries,
+    results,
+    query,
+    tagResults,
+    sortKey,
+    sortDir,
+    foldersFirst,
+    tagAssignments,
+    tagFilter,
+  ]);
 
   const resolved = useMemo<EntryDto | null>(() => {
     if (selected.length === 0) return null;
@@ -111,13 +137,19 @@ export function QuickLook() {
   const isDirectory = entry?.kind === "directory";
   const isDocx = DOCX_EXTS.has(entryExt);
   const isPptx = PPTX_EXTS.has(entryExt);
+  const isSpreadsheet = SPREADSHEET_EXTS.has(entryExt);
   const pptxTooLarge = isPptx && (entry?.size ?? 0) > PPTX_MAX_BYTES;
   const isVideo = VIDEO_EXTENSIONS.has(entryExt);
   const isAudio = AUDIO_EXTENSIONS.has(entryExt);
   const isPdf = entryExt === "pdf";
   const isSvg = entryExt === "svg";
   const isImage = IMAGE_EXTENSIONS.has(entryExt);
-  const skipText = !entry || isDirectory || isPptx || BINARY_EXTENSIONS.has(entryExt);
+  const skipText =
+    !entry ||
+    isDirectory ||
+    isPptx ||
+    isSpreadsheet ||
+    BINARY_EXTENSIONS.has(entryExt);
   const archiveNode = isArchivePath(entryPath);
   const archiveFile =
     Boolean(entry) && !isDirectory && !archiveNode && isBrowsableArchive(entryExt);
@@ -620,6 +652,13 @@ export function QuickLook() {
           <span className="text-[12px] text-white/50">
             无法渲染这个演示文稿 · 按 Enter 用默认应用打开
           </span>
+        </div>
+      );
+    }
+    if (isSpreadsheet) {
+      return (
+        <div className="h-[70vh] w-[min(980px,88vw)] overflow-hidden rounded-[8px] bg-mac-surface text-left shadow-[0_24px_80px_rgba(0,0,0,0.45)]">
+          <SpreadsheetPreview path={entry.path} size={entry.size} />
         </div>
       );
     }
