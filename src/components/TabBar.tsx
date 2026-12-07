@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
 import { ChevronLeft, ChevronRight, Layers, X, XCircle } from "lucide-react";
 import { SFFolderFill, SFPlus, SFXmark } from "sf-symbols-lib/dualtone";
@@ -19,6 +19,64 @@ interface TabMenuState {
   tabId: string;
 }
 
+/** `\\wsl.localhost\<distro>` / `\\wsl$\<distro>`, with or without the slash. */
+const WSL_ROOT = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+\\?$/i;
+
+function pathSegments(path: string): string[] {
+  return path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
+}
+
+/** A tab's own name plus the parent segments used to tell duplicates apart. */
+function tabTitleParts(path: string): { base: string; parents: string[] } {
+  const segments = pathSegments(path);
+  if (WSL_ROOT.test(path)) {
+    // The distro name is the useful parent when several WSL tabs are open.
+    return { base: "WSL", parents: segments };
+  }
+  return { base: basename(path) || path, parents: segments.slice(0, -1) };
+}
+
+/**
+ * Titles for the strip. A name shared by several tabs gets the shortest parent
+ * suffix that tells them apart: `edge` becomes `edge — Data`, then
+ * `edge — D:\project` when the parents collide too.
+ */
+function tabTitles(tabs: { id: string; path: string }[]): Map<string, string> {
+  const items = tabs.map((tab) => ({ id: tab.id, ...tabTitleParts(tab.path) }));
+  const groups = new Map<string, typeof items>();
+  for (const item of items) {
+    const key = item.base.toLowerCase();
+    const list = groups.get(key);
+    if (list) list.push(item);
+    else groups.set(key, [item]);
+  }
+
+  const titles = new Map<string, string>();
+  for (const list of groups.values()) {
+    if (list.length === 1) {
+      titles.set(list[0].id, list[0].base);
+      continue;
+    }
+    for (const item of list) {
+      let depth = 1;
+      let suffix = item.parents.slice(-depth).join("\\");
+      const shared = () =>
+        list.some(
+          (other) =>
+            other !== item &&
+            other.parents.slice(-depth).join("\\").toLowerCase() ===
+              suffix.toLowerCase(),
+        );
+      while (depth < item.parents.length && shared()) {
+        depth += 1;
+        suffix = item.parents.slice(-depth).join("\\");
+      }
+      titles.set(item.id, suffix ? `${item.base} — ${suffix}` : item.base);
+    }
+  }
+  return titles;
+}
+
 /** Finder-style tab strip; hidden while the window is on any non-file route. */
 export function TabBar({ inline = false }: { inline?: boolean }) {
   const tabs = useExplorer((state) => state.tabs);
@@ -31,8 +89,56 @@ export function TabBar({ inline = false }: { inline?: boolean }) {
 
   const drag = useRef<DragState | null>(null);
   const suppressClick = useRef(false);
+  const stripRef = useRef<HTMLDivElement | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [menu, setMenu] = useState<TabMenuState | null>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const titles = useMemo(() => tabTitles(tabs), [tabs]);
+
+  const updateEdges = useCallback(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const left = strip.scrollLeft > 1;
+    const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+    setEdges((previous) =>
+      previous.left === left && previous.right === right
+        ? previous
+        : { left, right },
+    );
+  }, []);
+
+  useEffect(() => {
+    updateEdges();
+    const strip = stripRef.current;
+    if (!strip) return;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateEdges);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [updateEdges, tabs.length]);
+
+  // Keep the active tab in view when the strip scrolls horizontally.
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip || !activeTabId) return;
+    const node = strip.querySelector<HTMLElement>(
+      `[data-tab-id="${activeTabId}"]`,
+    );
+    if (!node) return;
+    const padding = 8;
+    const stripRect = strip.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    if (nodeRect.left < stripRect.left + padding) {
+      strip.scrollLeft = Math.max(
+        0,
+        strip.scrollLeft - (stripRect.left + padding - nodeRect.left),
+      );
+    } else if (nodeRect.right > stripRect.right - padding) {
+      strip.scrollLeft +=
+        nodeRect.right - stripRect.right + padding;
+    }
+    updateEdges();
+  }, [activeTabId, tabs, updateEdges]);
 
   // The context menu is local state rather than the explorer's menu, so Escape
   // must be consumed here before the global shortcut closes a panel behind it.
@@ -172,99 +278,136 @@ export function TabBar({ inline = false }: { inline?: boolean }) {
 
   return (
     <div
-      role="tablist"
-      aria-label="标签页"
-      onPointerMove={onDragMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onContextMenu={(event) => {
-        // Right-clicking the empty part of the strip acts on the active tab.
-        if ((event.target as HTMLElement).closest("[data-tab]")) return;
-        const active = tabs.find((tab) => tab.id === activeTabId);
-        if (active) openMenu(event, active.id);
-      }}
       className={clsx(
-        "flex items-center gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "flex min-w-0 items-center gap-1",
         inline
-          ? "h-full min-w-0 max-w-full overflow-x-auto"
-          : "h-9 shrink-0 items-stretch border-b border-mac-line bg-mac-chrome/40 px-2 pt-1.5",
+          ? "h-full max-w-full"
+          : "h-9 shrink-0 border-b border-mac-line bg-black/[0.035] px-2 pt-1.5 dark:bg-white/[0.04]",
       )}
     >
-      {tabs.map((tab) => {
-        const active = tab.id === activeTabId;
-        const title = basename(tab.path) || tab.path;
-        const dragging = draggingId === tab.id;
-        return (
-          <div
-            key={tab.id}
-            data-tab
-            data-tab-id={tab.id}
-            onPointerDown={(event) => startDrag(event, tab.id)}
-            onContextMenu={(event) => openMenu(event, tab.id)}
-            className={clsx(
-              "group flex h-7 max-w-[220px] min-w-[112px] shrink-0 touch-none items-center gap-1 pl-2 pr-1 text-[12px] transition-colors",
-              inline ? "rounded-[6px]" : "rounded-t-[7px]",
-              active
-                ? inline
-                  ? "bg-mac-surface text-mac-text shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                  : "bg-mac-surface text-mac-text shadow-[0_-1px_2px_rgba(0,0,0,0.06)]"
-                : "text-mac-muted hover:bg-black/[0.045] hover:text-mac-text dark:hover:bg-white/[0.06]",
-              dragging && "opacity-60",
-            )}
+      <div className="relative min-w-0 flex-1">
+        <div
+          ref={stripRef}
+          role="tablist"
+          aria-label="标签页"
+          onPointerMove={onDragMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onScroll={updateEdges}
+          onWheel={(event) => {
+            const strip = event.currentTarget;
+            if (strip.scrollWidth <= strip.clientWidth) return;
+            const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
+            if (delta === 0) return;
+            strip.scrollLeft += delta;
+            event.preventDefault();
+          }}
+          onContextMenu={(event) => {
+            // Right-clicking the empty part of the strip acts on the active tab.
+            if ((event.target as HTMLElement).closest("[data-tab]")) return;
+            const active = tabs.find((tab) => tab.id === activeTabId);
+            if (active) openMenu(event, active.id);
+          }}
+          className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {tabs.map((tab) => {
+            const active = tab.id === activeTabId;
+            const title = titles.get(tab.id) ?? (basename(tab.path) || tab.path);
+            const dragging = draggingId === tab.id;
+            return (
+              <div
+                key={tab.id}
+                data-tab
+                data-tab-id={tab.id}
+                onPointerDown={(event) => startDrag(event, tab.id)}
+                onContextMenu={(event) => openMenu(event, tab.id)}
+                className={clsx(
+                  "group relative flex h-7 min-w-[104px] max-w-[240px] shrink touch-none items-center gap-1.5 rounded-[7px] pl-2 pr-1 text-[12px] transition-colors",
+                  active
+                    ? "bg-mac-surface font-medium text-mac-text shadow-[0_1px_2px_rgba(0,0,0,0.10)] ring-1 ring-black/[0.05] dark:bg-white/[0.14] dark:text-white dark:ring-white/[0.08]"
+                    : "text-mac-muted hover:bg-black/[0.045] hover:text-mac-text dark:hover:bg-white/[0.07]",
+                  dragging && "opacity-60",
+                )}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  title={tab.path}
+                  onClick={() => {
+                    if (suppressClick.current) {
+                      suppressClick.current = false;
+                      return;
+                    }
+                    switchTab(tab.id);
+                  }}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault();
+                      closeTab(tab.id);
+                    }
+                  }}
+                  className="flex h-full min-w-0 flex-1 cursor-default items-center gap-1.5 text-left outline-none"
+                >
+                  <SFFolderFill
+                    size={12}
+                    className="shrink-0 text-[var(--folder-tint)]"
+                  />
+                  <span className="truncate">{title}</span>
+                </button>
+                <button
+                  type="button"
+                  data-tab-close
+                  aria-label={`关闭 ${title}`}
+                  title="关闭标签页 (Ctrl+W)"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => closeTab(tab.id)}
+                  className={clsx(
+                    "grid size-4 shrink-0 place-items-center rounded-[3px] text-mac-muted transition-opacity hover:bg-black/[0.08] hover:text-mac-text dark:hover:bg-white/[0.12]",
+                    active ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover:opacity-100",
+                  )}
+                >
+                  <SFXmark size={8} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {edges.left && (
+          <button
+            type="button"
+            aria-label="向左滚动标签页"
+            title="向左滚动"
+            onClick={() =>
+              stripRef.current?.scrollBy({ left: -180, behavior: "smooth" })
+            }
+            className="absolute left-0 top-1/2 z-10 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-mac-surface/95 text-mac-muted shadow-[0_0_0_1px_var(--color-mac-line)] backdrop-blur-sm transition-colors hover:text-mac-text"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={active}
-              title={tab.path}
-              onClick={() => {
-                if (suppressClick.current) {
-                  suppressClick.current = false;
-                  return;
-                }
-                switchTab(tab.id);
-              }}
-              onAuxClick={(event) => {
-                if (event.button === 1) {
-                  event.preventDefault();
-                  closeTab(tab.id);
-                }
-              }}
-              className="flex h-full min-w-0 flex-1 cursor-default items-center gap-1.5 text-left outline-none"
-            >
-              <SFFolderFill
-                size={12}
-                className="shrink-0 text-[var(--folder-tint)]"
-              />
-              <span className="truncate">{title}</span>
-            </button>
-            <button
-              type="button"
-              data-tab-close
-              aria-label={`关闭 ${title}`}
-              title="关闭标签页 (Ctrl+W)"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() => closeTab(tab.id)}
-              className={clsx(
-                "grid size-4 shrink-0 place-items-center rounded-[3px] text-mac-muted transition-opacity hover:bg-black/[0.08] hover:text-mac-text dark:hover:bg-white/[0.12]",
-                active ? "opacity-100" : "opacity-0 group-hover:opacity-100",
-              )}
-            >
-              <SFXmark size={8} />
-            </button>
-          </div>
-        );
-      })}
+            <ChevronLeft className="size-3" />
+          </button>
+        )}
+        {edges.right && (
+          <button
+            type="button"
+            aria-label="向右滚动标签页"
+            title="向右滚动"
+            onClick={() =>
+              stripRef.current?.scrollBy({ left: 180, behavior: "smooth" })
+            }
+            className="absolute right-0 top-1/2 z-10 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-mac-surface/95 text-mac-muted shadow-[0_0_0_1px_var(--color-mac-line)] backdrop-blur-sm transition-colors hover:text-mac-text"
+          >
+            <ChevronRight className="size-3" />
+          </button>
+        )}
+      </div>
 
       <button
         type="button"
         aria-label="新建标签页"
         title="新建标签页 (Ctrl+T)"
         onClick={() => void openTab()}
-        className={clsx(
-          "grid size-6 shrink-0 place-items-center rounded-[6px] text-mac-muted outline-none transition-colors hover:bg-black/[0.06] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.09]",
-          inline ? "my-1" : "mb-1 self-center",
-        )}
+        className="grid size-6 shrink-0 self-center place-items-center rounded-[6px] text-mac-muted outline-none transition-colors hover:bg-black/[0.06] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.09]"
       >
         <SFPlus size={11} />
       </button>

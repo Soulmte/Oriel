@@ -5,7 +5,7 @@ import {
   SFFolder,
   SFMagnifyingglass,
 } from "sf-symbols-lib/dualtone";
-import { Button, Spinner } from "@heroui/react";
+import { Spinner } from "@heroui/react";
 import { Tag } from "lucide-react";
 import { useExplorer } from "../store/explorer";
 import { useDropTarget } from "../hooks/useDropTarget";
@@ -65,6 +65,10 @@ function useDelayedFlag(active: boolean, delay = 180): boolean {
   }, [active, delay]);
   return visible;
 }
+
+const STATE_BUTTON =
+  "h-7 min-w-[72px] rounded-[6px] bg-mac-surface px-3 text-[12.5px] font-normal text-mac-text " +
+  "shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.08]";
 
 function CenteredState({
   icon,
@@ -248,13 +252,9 @@ export function ContentArea() {
               title="没有带这些标签的项目"
               detail="标签会在所有位置中查找。给文件添加标签后，它们会出现在这里。"
               action={
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onPress={clearTagFilter}
-                >
+                <button type="button" onClick={clearTagFilter} className={STATE_BUTTON}>
                   清除筛选
-                </Button>
+                </button>
               }
             />
           </div>
@@ -284,9 +284,9 @@ export function ContentArea() {
           title="无法打开此位置"
           detail={error}
           action={
-            <Button size="sm" variant="secondary" onPress={reload}>
+            <button type="button" onClick={reload} className={STATE_BUTTON}>
               重试
-            </Button>
+            </button>
           }
         />
       </div>
@@ -345,9 +345,9 @@ export function ContentArea() {
             }
             action={
               tagFilter.length > 0 ? (
-                <Button size="sm" variant="secondary" onPress={clearTagFilter}>
+                <button type="button" onClick={clearTagFilter} className={STATE_BUTTON}>
                   清除标签筛选
-                </Button>
+                </button>
               ) : undefined
             }
           />

@@ -118,7 +118,7 @@ pub fn list() -> RecycleList {
     let mut skipped: Vec<String> = Vec::new();
 
     for drive in drives::list(false) {
-        if drive.kind == "network" {
+        if drive.kind == "network" || drive.kind == "wsl" {
             continue;
         }
         let bin = format!("{}{}", drive.path, RECYCLE_DIRECTORY);

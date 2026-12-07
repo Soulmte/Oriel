@@ -40,6 +40,7 @@ const DRIVE_ICONS: Record<DriveKind, { Icon: ComponentType<SFIconProps>; tint: s
   fixed: { Icon: SFInternaldriveFill, tint: "text-[#98989f]" },
   removable: { Icon: SFExternaldriveFill, tint: "text-[var(--folder-tint)]" },
   network: { Icon: SFNetwork, tint: "text-[#5e5ce6]" },
+  wsl: { Icon: SFInternaldriveFill, tint: "text-[#98989f]" },
   unknown: { Icon: SFExternaldriveFill, tint: "text-[#98989f]" },
 };
 

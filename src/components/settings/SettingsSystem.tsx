@@ -191,7 +191,7 @@ export function SettingsSystem() {
       <SettingsSection title="资源管理器">
         <SettingsRow
           title="设为默认资源管理器"
-          detail="其它程序的「打开文件夹」会跳到 Oriel"
+          detail="双击文件夹、以及微信等程序调用 explorer.exe /select 的「在文件夹中显示」，都会改用 Oriel 打开并选中文件"
         >
           <SettingsSwitch
             label="设为默认资源管理器"
@@ -205,7 +205,7 @@ export function SettingsSystem() {
                   writeFlag(DEFAULT_KEY, active);
                   notify(
                     active
-                      ? "已设为默认，其它程序的「打开文件夹」会跳到 Oriel"
+                      ? "已设为默认；微信等程序的「在文件夹中显示」会用 Oriel 打开"
                       : "已恢复用资源管理器打开文件夹",
                   );
                 })

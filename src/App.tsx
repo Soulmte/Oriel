@@ -62,9 +62,7 @@ function ExplorerShell() {
           return;
         }
         if (state.layout !== "1") state.setLayout("1");
-        void state.openTab(target.path).then(() => {
-          if (target.select) state.selectPath(target.select);
-        });
+        void state.openExternal(target.path, target.select ?? null);
       });
       if (cancelled) stop();
       else unlisten = stop;

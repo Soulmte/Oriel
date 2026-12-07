@@ -1,6 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { SFMinus, SFSquare, SFXmark } from "sf-symbols-lib/dualtone";
 import { clsx } from "clsx";
 import { useExplorer } from "../store/explorer";
 import { basename } from "../lib/format";
@@ -9,8 +8,55 @@ import { TabBar } from "./TabBar";
 import {
   closeWindow,
   minimizeWindow,
+  onMaximizedChange,
   toggleMaximizeWindow,
 } from "../lib/window";
+
+/** Crisp caption glyphs; restore is two overlapping squares so it reads as "not maximized". */
+function WindowGlyph({
+  kind,
+}: {
+  kind: "minimize" | "maximize" | "restore" | "close";
+}) {
+  const common = {
+    width: 11,
+    height: 11,
+    viewBox: "0 0 12 12",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.15,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  if (kind === "minimize") {
+    return (
+      <svg {...common}>
+        <path d="M2.6 6h6.8" />
+      </svg>
+    );
+  }
+  if (kind === "maximize") {
+    return (
+      <svg {...common}>
+        <rect x="2.4" y="2.4" width="7.2" height="7.2" rx="1.5" />
+      </svg>
+    );
+  }
+  if (kind === "restore") {
+    return (
+      <svg {...common}>
+        <rect x="4.1" y="1.8" width="6.1" height="6.1" rx="1.3" />
+        <rect x="1.8" y="4.1" width="6.1" height="6.1" rx="1.3" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M3.1 3.1l5.8 5.8M8.9 3.1l-5.8 5.8" />
+    </svg>
+  );
+}
 
 /**
  * Window controls kept on the right, but drawn like macOS ones: a small,
@@ -58,6 +104,22 @@ export function TitleBar() {
   const tagFilter = useExplorer((state) => state.tagFilter);
   const tagDefinitions = useExplorer((state) => state.tagDefinitions);
   const displayPath = layout === "1" ? path : paneActivePath || path;
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void onMaximizedChange((value) => {
+      if (!cancelled) setMaximized(value);
+    }).then((stop) => {
+      if (cancelled) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
 
   const title = useMemo(() => {
     if (route === "settings") return "设置";
@@ -98,41 +160,42 @@ export function TitleBar() {
       }}
       className="relative flex h-[40px] shrink-0 items-center border-b border-mac-line bg-mac-chrome/85 pl-2 backdrop-blur-2xl"
     >
-      {route === "files" && layout === "1" && tabs.length > 0 && (
-        <div className="flex h-full min-w-0 max-w-[62%] items-center">
+      {route === "files" && layout === "1" && tabs.length > 0 ? (
+        <div className="flex h-full min-w-0 flex-1 items-center">
           <TabBar inline />
+          {/* A short handle keeps the window draggable with a full tab strip. */}
+          <div data-tauri-drag-region className="h-full w-4 shrink-0" />
         </div>
-      )}
-
-      {/* The empty middle stays draggable; tabs and caption buttons sit on top. */}
-      <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
-      <div
-        data-tauri-drag-region
-        className="pointer-events-none absolute inset-x-0 text-center"
-      >
-        {!(route === "files" && layout === "1" && tabs.length > 0) && (
-          <div className="mx-auto max-w-[52%] truncate text-[12.5px] font-medium text-mac-text/85">
-            {title}
+      ) : (
+        <>
+          <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
+          <div
+            data-tauri-drag-region
+            className="pointer-events-none absolute inset-x-0 text-center"
+          >
+            <div className="mx-auto max-w-[52%] truncate text-[12.5px] font-medium text-mac-text/85">
+              {title}
+            </div>
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       <div className="flex h-full items-center gap-0.5 pr-2">
         <CaptionButton label="最小化" onPress={() => void minimizeWindow()}>
-          <SFMinus size={13} />
+          <WindowGlyph kind="minimize" />
         </CaptionButton>
         <CaptionButton
-          label="最大化"
+          label={maximized ? "还原" : "最大化"}
           onPress={() => void toggleMaximizeWindow()}
         >
-          <SFSquare size={10} />
+          <WindowGlyph kind={maximized ? "restore" : "maximize"} />
         </CaptionButton>
         <CaptionButton
           label="关闭"
           danger
           onPress={() => void closeWindow()}
         >
-          <SFXmark size={12} />
+          <WindowGlyph kind="close" />
         </CaptionButton>
       </div>
     </header>

@@ -283,7 +283,9 @@ export function Breadcrumbs({ inline = false }: { inline?: boolean }) {
         const isLast = index === segments.length - 1;
         const drive = index === 0
           ? drives.find(
-              (item) => item.path.toLowerCase() === segment.path.toLowerCase(),
+              (item) =>
+                item.path.replace(/[\\/]+$/, "").toLowerCase() ===
+                segment.path.replace(/[\\/]+$/, "").toLowerCase(),
             )
           : undefined;
         const label = drive?.label || segment.label;

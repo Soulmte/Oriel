@@ -185,7 +185,13 @@ pub fn find(roots: &[String]) -> Result<DuplicateReport> {
         .into_iter()
         .filter(|(_, files)| files.len() > 1)
         .map(|((size, hash), mut files)| {
-            files.sort_by(|left, right| left.path.cmp(&right.path));
+            // Oldest first: the original copy is usually the one to keep, and
+            // the page uses the first file as the default keeper.
+            files.sort_by(|left, right| {
+                left.mtime_ms
+                    .cmp(&right.mtime_ms)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
             DuplicateGroup {
                 hash,
                 size,
@@ -216,4 +222,44 @@ pub fn find(roots: &[String]) -> Result<DuplicateReport> {
         candidates: candidate_count,
         truncated,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find;
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn groups_list_the_oldest_copy_first() {
+        let root = std::env::temp_dir().join(format!(
+            "oriel-duplicates-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let older = root.join("older.txt");
+        let newer = root.join("newer.txt");
+        fs::write(&older, b"same bytes").unwrap();
+        fs::write(&newer, b"same bytes").unwrap();
+
+        let now = SystemTime::now();
+        let older_time = now - Duration::from_secs(7_200);
+        let newer_time = now - Duration::from_secs(3_600);
+        for (path, time) in [(&older, older_time), (&newer, newer_time)] {
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(time))
+                .unwrap();
+        }
+
+        let report = find(&[root.to_string_lossy().to_string()]).unwrap();
+        assert_eq!(report.groups.len(), 1);
+        assert_eq!(report.groups[0].files[0].name, "older.txt");
+        assert_eq!(report.groups[0].files[1].name, "newer.txt");
+
+        fs::remove_dir_all(&root).ok();
+    }
 }

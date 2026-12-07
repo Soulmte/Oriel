@@ -4,8 +4,12 @@ import type { SFIconProps } from "sf-symbols-lib/dualtone";
 import {
   SFPhotoOnRectangle,
   SFAppGrid,
+  SFArrowDownCircleFill,
+  SFBoltHorizontalFill,
+  SFClockFill,
   SFCpu,
   SFDesktopcomputer,
+  SFDocumentFill,
   SFExternaldriveFill,
   SFFilmFill,
   SFFolderFill,
@@ -14,6 +18,7 @@ import {
   SFInternaldriveFill,
   SFMusicNote,
   SFNetwork,
+  SFPersonCropCircleFill,
   SFPhotoFill,
   SFPlus,
   SFSidebarLeft,
@@ -28,6 +33,7 @@ import { clsx } from "clsx";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   FolderOpen,
   MonitorUp,
   Trash2,
@@ -51,15 +57,15 @@ const SPECIAL_ICONS: Record<
   string,
   { Icon: ComponentType<SFIconProps>; tint: string }
 > = {
-  home: { Icon: SFHouseFill, tint: "text-[var(--folder-tint)]" },
+  home: { Icon: SFPersonCropCircleFill, tint: "text-mac-blue" },
   desktop: { Icon: SFDesktopcomputer, tint: "text-[#8e8e93]" },
-  documents: { Icon: SFFolderFill, tint: "text-[var(--folder-tint)]" },
-  downloads: { Icon: SFFolderFill, tint: "text-[var(--folder-tint)]" },
+  documents: { Icon: SFDocumentFill, tint: "text-[#0a84ff]" },
+  downloads: { Icon: SFArrowDownCircleFill, tint: "text-[#30d158]" },
   pictures: { Icon: SFPhotoFill, tint: "text-[#ff7a8a]" },
   music: { Icon: SFMusicNote, tint: "text-[#ff5f8f]" },
   videos: { Icon: SFFilmFill, tint: "text-[#b48bff]" },
   applications: { Icon: SFAppGrid, tint: "text-[#0a84ff]" },
-  tmp: { Icon: SFFolderFill, tint: "text-[#98989f]" },
+  tmp: { Icon: SFClockFill, tint: "text-[#98989f]" },
 };
 
 /** Fixed, removable and network volumes read as different things at a glance. */
@@ -67,6 +73,7 @@ const DRIVE_ICONS: Record<DriveKind, { Icon: ComponentType<SFIconProps>; tint: s
   fixed: { Icon: SFInternaldriveFill, tint: "text-[#98989f]" },
   removable: { Icon: SFExternaldriveFill, tint: "text-[var(--folder-tint)]" },
   network: { Icon: SFNetwork, tint: "text-[#5e5ce6]" },
+  wsl: { Icon: SFInternaldriveFill, tint: "text-[#98989f]" },
   unknown: { Icon: SFExternaldriveFill, tint: "text-[#98989f]" },
 };
 
@@ -74,8 +81,9 @@ const MIN_WIDTH = 180;
 const MAX_WIDTH = 320;
 const DEFAULT_WIDTH = 224;
 const WIDTH_KEY = "oriel:pref-sidebar-width";
-const COLLAPSED_WIDTH = 56;
+const COLLAPSED_WIDTH = 60;
 const COLLAPSED_KEY = "oriel:pref-sidebar-collapsed";
+const SECTIONS_KEY = "oriel:pref-sidebar-folded";
 
 const SECTION_CLASS =
   "px-2.5 pb-1 pt-4 text-[10.5px] font-semibold text-mac-muted/85";
@@ -98,6 +106,19 @@ function readCollapsed(): boolean {
     return localStorage.getItem(COLLAPSED_KEY) === "1";
   } catch {
     return false;
+  }
+}
+
+/** Which expandable groups the user folded shut. */
+function readFoldedSections(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(SECTIONS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, boolean>)
+      : {};
+  } catch {
+    return {};
   }
 }
 
@@ -154,8 +175,10 @@ function SidebarItem({
       data-drop-path={dropPath}
       {...(tauri ? {} : drop.dropProps)}
       className={clsx(
-        "group flex h-7 w-full items-center rounded-[6px] text-left text-[13px] leading-4 transition-colors duration-100",
-        compact ? "justify-center px-0" : "gap-2.5 px-2",
+        "group flex items-center rounded-[6px] text-left text-[13px] leading-4 transition-colors duration-100",
+        compact
+          ? "mx-auto size-8 justify-center"
+          : "h-7 w-full gap-2.5 px-2",
         "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
         drop.active || nativeDrop
           ? "bg-mac-blue/25 ring-1 ring-inset ring-mac-blue"
@@ -175,52 +198,6 @@ function SidebarItem({
   );
 }
 
-/** Compact two-column cell used by the tools and tags groups. */
-function CompactTile({
-  active,
-  label,
-  title,
-  onSelect,
-  compact,
-  icon,
-  trailing,
-}: {
-  active: boolean;
-  label: string;
-  title: string;
-  onSelect: () => void;
-  compact: boolean;
-  icon: React.ReactNode;
-  trailing?: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      title={title}
-      aria-label={label}
-      aria-current={active ? "page" : undefined}
-      className={clsx(
-        "flex h-7 min-w-0 items-center rounded-[6px] text-left outline-none transition-colors",
-        "focus-visible:ring-2 focus-visible:ring-mac-blue/60",
-        compact ? "justify-center px-0" : "gap-1 px-1",
-        active
-          ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"
-          : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.06]",
-      )}
-    >
-      <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
-      {!compact && (
-        <span className="min-w-0 flex-1 truncate text-[11px]">{label}</span>
-      )}
-      {!compact && trailing && (
-        <span className="shrink-0 text-[9.5px] tabular-nums text-mac-muted">
-          {trailing}
-        </span>
-      )}
-    </button>
-  );
-}
 
 export function Sidebar() {
   const route = useExplorer((state) => state.route);
@@ -259,6 +236,19 @@ export function Sidebar() {
 
   const [width, setWidth] = useState(readWidth);
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [foldedSections, setFoldedSections] =
+    useState<Record<string, boolean>>(readFoldedSections);
+  const toggleSection = (id: string) => {
+    setFoldedSections((previous) => {
+      const next = { ...previous, [id]: !previous[id] };
+      try {
+        localStorage.setItem(SECTIONS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage failures.
+      }
+      return next;
+    });
+  };
   const [favoriteMenu, setFavoriteMenu] = useState<{
     x: number;
     y: number;
@@ -757,9 +747,21 @@ export function Sidebar() {
               sectionSeparator
             ) : (
               <div className="flex items-center gap-1 px-2.5 pb-1 pt-4">
-                <p className="text-[10.5px] font-semibold text-mac-muted/85">
+                <button
+                  type="button"
+                  onClick={() => toggleSection("tags")}
+                  aria-expanded={!foldedSections.tags}
+                  title={foldedSections.tags ? "展开标签" : "收起标签"}
+                  className="flex min-w-0 items-center gap-1 rounded-[3px] text-left text-[10.5px] font-semibold text-mac-muted/85 outline-none transition-colors hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60"
+                >
+                  <ChevronDown
+                    className={clsx(
+                      "size-3 shrink-0 transition-transform",
+                      foldedSections.tags && "-rotate-90",
+                    )}
+                  />
                   标签
-                </p>
+                </button>
                 {tagFilter.length > 0 && (
                   <button
                     type="button"
@@ -782,9 +784,10 @@ export function Sidebar() {
                 </button>
               </div>
             )}
-            <div className="grid grid-cols-2 gap-0.5 px-1">
+            {(!foldedSections.tags || collapsed) && (
+            <div className="flex flex-col gap-0.5">
               {tagDefinitions.map((tag) => (
-                <CompactTile
+                <SidebarItem
                   key={tag.id}
                   active={tagFilter.includes(tag.id)}
                   label={tag.name}
@@ -808,60 +811,83 @@ export function Sidebar() {
                 <button
                   type="button"
                   onClick={manageTags}
-                  className="col-span-2 flex h-7 items-center rounded-[6px] px-2 text-left text-[11px] text-mac-muted outline-none transition-colors hover:bg-black/[0.04] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.05]"
+                  className="flex h-7 items-center rounded-[6px] px-2 text-left text-[11px] text-mac-muted outline-none transition-colors hover:bg-black/[0.04] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.05]"
                 >
                   管理标签…
                 </button>
               )}
             </div>
+            )}
           </>
         )}
 
         {sidebarSections.tools && (
           <>
-            {collapsed ? sectionSeparator : <p className={SECTION_CLASS}>工具</p>}
-            <div className="grid grid-cols-2 gap-0.5 px-1">
-              <CompactTile
+            {collapsed ? (
+              sectionSeparator
+            ) : (
+              <div className="flex items-center px-2.5 pb-1 pt-4">
+                <button
+                  type="button"
+                  onClick={() => toggleSection("tools")}
+                  aria-expanded={!foldedSections.tools}
+                  title={foldedSections.tools ? "展开工具" : "收起工具"}
+                  className="flex min-w-0 items-center gap-1 rounded-[3px] text-left text-[10.5px] font-semibold text-mac-muted/85 outline-none transition-colors hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60"
+                >
+                  <ChevronDown
+                    className={clsx(
+                      "size-3 shrink-0 transition-transform",
+                      foldedSections.tools && "-rotate-90",
+                    )}
+                  />
+                  工具
+                </button>
+              </div>
+            )}
+            {(!foldedSections.tools || collapsed) && (
+            <div className="flex flex-col gap-0.5">
+              <SidebarItem
                 active={route === "processes"}
                 label="进程管理器"
                 title="查看全部进程、内存、CPU，结束进程树"
                 onSelect={openProcesses}
                 compact={collapsed}
-                icon={<SFCpu size={15} className="shrink-0 text-[#5e5ce6]" />}
+                icon={<SFCpu size={16} className="shrink-0 text-[#5e5ce6]" />}
               />
-              <CompactTile
+              <SidebarItem
                 active={route === "ports"}
                 label="端口进程"
                 title="查看并结束占用端口的进程"
                 onSelect={openPorts}
                 compact={collapsed}
-                icon={<SFNetwork size={15} className="shrink-0 text-[#5e5ce6]" />}
+                icon={<SFBoltHorizontalFill size={16} className="shrink-0 text-[#ff9f0a]" />}
               />
-              <CompactTile
+              <SidebarItem
                 active={route === "cleanup"}
                 label="磁盘清理"
                 title="分析 C 盘占用并清理临时文件、缓存与回收站"
                 onSelect={openCleanup}
                 compact={collapsed}
-                icon={<SFSparkles size={15} className="shrink-0 text-[#30d158]" />}
+                icon={<SFSparkles size={16} className="shrink-0 text-[#30d158]" />}
               />
-              <CompactTile
+              <SidebarItem
                 active={route === "uninstaller"}
                 label="卸载工具"
                 title="运行卸载程序，并清理注册表与文件残留"
                 onSelect={openUninstaller}
                 compact={collapsed}
-                icon={<SFXmarkBinFill size={15} className="shrink-0 text-[#ff453a]" />}
+                icon={<SFXmarkBinFill size={16} className="shrink-0 text-[#ff453a]" />}
               />
-              <CompactTile
+              <SidebarItem
                 active={route === "imagebed"}
                 label="图床"
                 title="整理图片上传队列，集中管理链接"
                 onSelect={openImageBed}
                 compact={collapsed}
-                icon={<SFPhotoOnRectangle size={15} className="shrink-0 text-[#bf5af2]" />}
+                icon={<SFPhotoOnRectangle size={16} className="shrink-0 text-[#bf5af2]" />}
               />
             </div>
+            )}
           </>
         )}
       </div>
@@ -924,8 +950,8 @@ export function Sidebar() {
           title="设置"
           aria-label="设置"
           className={clsx(
-            "flex h-7 w-full items-center rounded-[6px] text-[13px] transition-colors duration-100",
-            collapsed ? "justify-center px-0" : "gap-2.5 px-2",
+            "flex items-center rounded-[6px] text-[13px] transition-colors duration-100",
+            collapsed ? "mx-auto size-8 justify-center" : "h-7 w-full gap-2.5 px-2",
             "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
             route === "settings"
               ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"

@@ -82,3 +82,18 @@ export async function isMaximized(): Promise<boolean> {
   if (!isTauri()) return false;
   return (await currentWindow()).isMaximized();
 }
+
+/** Reports the window's maximized state now and whenever it is resized. */
+export async function onMaximizedChange(
+  callback: (maximized: boolean) => void,
+): Promise<() => void> {
+  if (!isTauri()) {
+    callback(false);
+    return () => {};
+  }
+  const window = await currentWindow();
+  callback(await window.isMaximized());
+  return window.onResized(async () => {
+    callback(await window.isMaximized());
+  });
+}

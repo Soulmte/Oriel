@@ -272,10 +272,12 @@ interface ExplorerState {
   tabs: TabState[];
   activeTabId: string;
   openTab: (path?: string) => Promise<void>;
+  /** Opens an external target, reusing a tab already showing that folder. */
+  openExternal: (path: string, select?: string | null) => Promise<void>;
   closeTab: (id: string, force?: boolean) => void;
   /** Closes several tabs; the active one is closed last so the switch happens once. */
   closeTabs: (ids: string[]) => void;
-  switchTab: (id: string) => void;
+  switchTab: (id: string) => Promise<void>;
   /** Reorders the tab strip without changing the active tab. */
   moveTab: (id: string, toIndex: number) => void;
   /** Restores the last session's tab paths (called once after init). */
@@ -1746,6 +1748,31 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     await get().navigate(target, { history: "none" });
   },
 
+  async openExternal(target, select) {
+    const state = get();
+    if (!target) return;
+    const platform = state.system?.platform ?? "win32";
+    const existing = state.tabs.find((tab) =>
+      samePath(tab.path, target, platform),
+    );
+
+    if (existing) {
+      if (existing.id !== state.activeTabId) {
+        await get().switchTab(existing.id);
+      } else {
+        // The folder is already on screen; refresh so a stale listing cannot
+        // hide the requested file, then apply the selection below.
+        const seq = (tabSwitchSeq += 1);
+        await get().navigate(target, { history: "none" });
+        if (seq !== tabSwitchSeq) return;
+      }
+    } else {
+      await get().openTab(target);
+    }
+
+    if (select) get().selectPath(select);
+  },
+
   closeTab(id, force = false) {
     const state = get();
     const index = state.tabs.findIndex((tab) => tab.id === id);
@@ -1883,7 +1910,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     }
   },
 
-  switchTab(id) {
+  async switchTab(id) {
     const state = get();
     if (id === state.activeTabId) return;
     const target = state.tabs.find((tab) => tab.id === id);
@@ -1916,7 +1943,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     });
 
     const seq = (tabSwitchSeq += 1);
-    void get()
+    await get()
       .navigate(target.path, { history: "none" })
       .then(() => {
         if (seq !== tabSwitchSeq) return;
@@ -1990,16 +2017,18 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   },
 
   setGroup(key) {
-    const { path } = get();
+    const { path, view } = get();
     if (path) rememberFolderView(path, { groupKey: key });
     scheduleFolderViewsFlush();
-    // Group headers need full-width rows, which only the list view has.
-    const switchView = key !== "none" && get().view !== "list";
-    set({ groupKey: key, ...(switchView ? { view: "list" as ViewMode } : {}) });
+    // Group headers need full-width rows, which the grid and list views render
+    // but the column and gallery views do not. Switch to the grid so the
+    // request is honoured instead of silently dropped.
+    const switchView = key !== "none" && view !== "list" && view !== "grid";
+    set({ groupKey: key, ...(switchView ? { view: "grid" as ViewMode } : {}) });
     writePreference(PREF.group, key);
     if (switchView) {
-      writePreference(PREF.view, "list");
-      get().notify("已切换到列表视图以显示分组");
+      writePreference(PREF.view, "grid");
+      get().notify("已切换到图标视图以显示分组");
     }
   },
 
@@ -2041,8 +2070,9 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   setView(view) {
     const { path, groupKey } = get();
-    // Group headers only exist in the list view; carrying a group into the
-    // column/gallery views would promise a grouping that is never rendered.
+    // The grid and list views render group headers; the column and gallery
+    // views do not, so a group carried into them would promise a grouping
+    // that is never drawn.
     const clearGroup =
       (view === "column" || view === "gallery") && groupKey !== "none";
     if (path) {

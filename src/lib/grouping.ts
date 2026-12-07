@@ -21,7 +21,7 @@ const IMAGE_EXTENSIONS = new Set([
   "tif", "tiff", "heic", "psd", "raw", "cr2", "nef",
 ]);
 const VIDEO_EXTENSIONS = new Set([
-  "mp4", "m4v", "webm", "mkv", "mov", "avi", "wmv", "flv", "mpg", "mpeg", "ts",
+  "mp4", "m4v", "webm", "mkv", "mov", "avi", "wmv", "flv", "mpg", "mpeg",
 ]);
 const AUDIO_EXTENSIONS = new Set([
   "mp3", "wav", "flac", "m4a", "ogg", "opus", "aac", "wma", "aiff", "ape",

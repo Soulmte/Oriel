@@ -833,19 +833,15 @@ pub fn open_log_folder() -> Result<(), String> {
 /// Explorer: Windows has no API to replace the shell itself.
 const DIRECTORY_OPEN_KEY: &str = r"HKCU\Software\Classes\Directory\shell\open\command";
 const DRIVE_OPEN_KEY: &str = r"HKCU\Software\Classes\Drive\shell\open\command";
-/// The `Folder` class is what the shell uses for the folder verbs it runs
-/// itself. Windows ships those verbs with a `DelegateExecute` CLSID on the
-/// `command` key, so the command line is only honoured once that value is
-/// cleared there.
-const FOLDER_VERB_KEYS: [&str; 2] = [
-    r"HKCU\Software\Classes\Folder\shell\open",
-    r"HKCU\Software\Classes\Folder\shell\explore",
-];
-
+/// Programs such as WeChat 4.x hardcode `explorer.exe /select,"path"` and call
+/// `ShellExecute` on the bare name. `App Paths` is the only supported hook for
+/// that call: with Oriel here, ShellExecute routes `/select,` to Oriel (see
+/// `path_arg`) and every other switch is passed back to Explorer in `run`.
+const EXPLORER_APP_PATH: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\App Paths\explorer.exe";
 /// Explorer's built-in folder verbs delegate through a COM CLSID stored on
-/// `<verb>\command`. An empty `DelegateExecute` at that same key makes the shell
-/// run the plain command line instead; the value on the verb key itself is
-/// ignored. This is what makes the override visible to `ShellExecute`.
+/// `<verb>\command`. An empty `DelegateExecute` at that key makes the shell run
+/// the plain command line instead; the value on the verb key itself is ignored.
 fn clear_delegate(command_key: &str) {
     let _ = reg(&[
         "add",
@@ -939,6 +935,20 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
         ] {
             let _ = reg(&["delete", key, "/f"]).status();
         }
+        // Only remove the App Paths entry when it is ours; another program may
+        // have registered the name and we must not clobber it.
+        let ours = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_lowercase()))
+            .map(|name| {
+                registry_default_value(EXPLORER_APP_PATH)
+                    .map(|value| value.to_lowercase().contains(&name))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if ours {
+            let _ = reg(&["delete", EXPLORER_APP_PATH, "/f"]).status();
+        }
         notify_shell_of_associations();
         return Ok(false);
     }
@@ -965,15 +975,13 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
         clear_delegate(key);
     }
 
-    // The shell's own folder verbs: drop the stock delegate and point the
-    // command line at Oriel.
-    for key in FOLDER_VERB_KEYS {
-        // 0.1.8 wrote the empty value one level too high; remove that stale one.
-        let _ = reg(&["delete", key, "/v", "DelegateExecute", "/f"]).status();
-        let command = format!("{key}\\command");
+    // `Folder` is the generic class some callers ask for; point its verbs at
+    // Oriel too (the plain command is what those callers run).
+    for verb in ["open", "explore"] {
+        let command_key = format!(r"HKCU\Software\Classes\Folder\shell\{verb}\command");
         let _ = reg(&[
             "add",
-            &command,
+            &command_key,
             "/ve",
             "/t",
             "REG_SZ",
@@ -982,7 +990,39 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
             "/f",
         ])
         .status();
-        clear_delegate(&command);
+        clear_delegate(&command_key);
+    }
+
+    // "Show in folder" in IM clients is `ShellExecute("explorer.exe",
+    // "/select,\"path\"")`. Registering the bare name here sends that call to
+    // Oriel; `run` forwards every other Explorer switch back to Explorer, and
+    // Explorer started by the taskbar or Win+E uses its full path, unaffected.
+    let _ = reg(&[
+        "add",
+        EXPLORER_APP_PATH,
+        "/ve",
+        "/t",
+        "REG_SZ",
+        "/d",
+        &exe,
+        "/f",
+    ])
+    .status();
+    if let Ok(current) = std::env::current_exe() {
+        if let Some(dir) = current.parent() {
+            let _ = reg(&[
+                "add",
+                EXPLORER_APP_PATH,
+                "/v",
+                "Path",
+                "/t",
+                "REG_SZ",
+                "/d",
+                &dir.to_string_lossy(),
+                "/f",
+            ])
+            .status();
+        }
     }
 
     // (key, value name — None means the key's default value, data)

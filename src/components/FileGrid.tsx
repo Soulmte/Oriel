@@ -8,6 +8,7 @@ import { useMarqueeSelection } from "../hooks/useMarquee";
 import { useDropTarget } from "../hooks/useDropTarget";
 import { useDoubleClickOpen } from "../hooks/useDoubleClickOpen";
 import { displayName, sortEntriesCached, startsWithPath } from "../lib/format";
+import { groupEntries } from "../lib/grouping";
 import { GRID_METRICS } from "../lib/appearance";
 import type { GridSize } from "../lib/appearance";
 import { dragKind, getDraggedPaths, setDragPayload } from "../lib/dnd";
@@ -21,6 +22,7 @@ const GAP_X = 8;
 const GAP_Y = 12;
 const PADDING_X = 20;
 const PADDING_Y = 16;
+const GROUP_HEADER_HEIGHT = 30;
 
 function metricsFor(size: GridSize) {
   const base = GRID_METRICS[size];
@@ -223,6 +225,7 @@ export function FileGrid({
   const rememberedScroll = useExplorer((state) => state.pendingScrollTop);
   const rememberScrollTop = useExplorer((state) => state.rememberScrollTop);
   const setGridColumns = useExplorer((state) => state.setGridColumns);
+  const groupKey = useExplorer((state) => state.groupKey);
 
   const metrics = useMemo(() => metricsFor(appearance.gridSize), [appearance.gridSize]);
 
@@ -236,12 +239,55 @@ export function FileGrid({
   const selectedSet = useMemo(() => new Set(selected), [selected]);
 
   const [columns, setColumns] = useState(1);
-  const virtual = useVirtualRows({
-    count: list.length,
-    rowHeight: metrics.rowHeight,
-    columns,
-  });
-  const { ref, onScroll, first, last, rows } = virtual;
+
+  type GridRow =
+    | { type: "header"; id: string; label: string; count: number }
+    | { type: "items"; key: string; items: EntryDto[] };
+
+  // Chunk entries into rows of `columns`. Grouped folders add a full-width
+  // header row in front of each bucket; search results keep their ranking.
+  const rowModel = useMemo<GridRow[]>(() => {
+    const groups =
+      preserveOrder || groupKey === "none" ? null : groupEntries(list, groupKey);
+    const out: GridRow[] = [];
+    if (!groups) {
+      for (let index = 0; index < list.length; index += columns) {
+        out.push({
+          type: "items",
+          key: `r${index}`,
+          items: list.slice(index, index + columns),
+        });
+      }
+      return out;
+    }
+    for (const group of groups) {
+      out.push({
+        type: "header",
+        id: group.id,
+        label: group.label,
+        count: group.entries.length,
+      });
+      for (let index = 0; index < group.entries.length; index += columns) {
+        out.push({
+          type: "items",
+          key: `${group.id}:${index}`,
+          items: group.entries.slice(index, index + columns),
+        });
+      }
+    }
+    return out;
+  }, [list, columns, groupKey, preserveOrder]);
+
+  const heights = useMemo(
+    () =>
+      rowModel.map((row) =>
+        row.type === "header" ? GROUP_HEADER_HEIGHT : metrics.rowHeight,
+      ),
+    [rowModel, metrics.rowHeight],
+  );
+
+  const virtual = useVirtualRows({ heights });
+  const { ref, onScroll, first, last, offsets, totalHeight } = virtual;
 
   const getSelection = useCallback(() => useExplorer.getState().selected, []);
   const marquee = useMarqueeSelection({
@@ -281,13 +327,15 @@ export function FileGrid({
     // viewport to the last item.
     if (selected.length !== 1) return;
     const target = selected[0];
-    const index = list.findIndex((entry) => entry.path === target);
-    if (index < 0) return;
+    const index = rowModel.findIndex(
+      (row) => row.type === "items" && row.items.some((entry) => entry.path === target),
+    );
+    if (index < 0 || !offsets) return;
 
     const node = ref.current;
     if (!node) return;
 
-    const rowTop = Math.floor(index / Math.max(1, columns)) * metrics.rowHeight;
+    const rowTop = offsets[index];
     const viewTop = node.scrollTop;
     const viewBottom = viewTop + node.clientHeight - PADDING_Y * 2;
 
@@ -296,7 +344,7 @@ export function FileGrid({
     } else if (rowTop + metrics.itemHeight > viewBottom) {
       node.scrollTop = rowTop - node.clientHeight + metrics.rowHeight + PADDING_Y;
     }
-  }, [columns, list, ref, selected, metrics]);
+  }, [rowModel, offsets, ref, selected, metrics]);
 
   useEffect(selectionEffect, [selectionEffect]);
 
@@ -346,20 +394,33 @@ export function FileGrid({
       }}
       {...canvas.dropProps}
     >
-      <div style={{ height: rows * metrics.rowHeight }}>
-        {first > 0 && <div style={{ height: first * metrics.rowHeight }} />}
+      <div style={{ position: "relative", height: totalHeight }}>
+        {rendered.map((index) => {
+          const row = rowModel[index];
+          if (!row) return null;
+          const top = offsets ? offsets[index] : index * metrics.rowHeight;
 
-        {rendered.map((row) => {
-          const start = row * columns;
-          const items = list.slice(start, start + columns);
+          if (row.type === "header") {
+            return (
+              <div
+                key={`h:${row.id}`}
+                data-group-header={row.id}
+                style={{ position: "absolute", top, left: 0, right: 0, height: GROUP_HEADER_HEIGHT }}
+                className="flex items-end gap-2 pb-1 pl-0.5 text-[11px] font-semibold tracking-wide text-mac-muted"
+              >
+                <span className="truncate">{row.label}</span>
+                <span className="font-normal tabular-nums text-mac-muted">{row.count}</span>
+              </div>
+            );
+          }
 
           return (
             <div
-              key={row}
+              key={row.key}
+              style={{ position: "absolute", top, left: 0, right: 0, height: metrics.itemHeight, gap: GAP_X }}
               className="flex"
-              style={{ height: metrics.itemHeight, marginBottom: GAP_Y, gap: GAP_X }}
             >
-              {items.map((entry) => (
+              {row.items.map((entry) => (
                 <GridTile
                   key={entry.path}
                   entry={entry}
@@ -371,8 +432,6 @@ export function FileGrid({
             </div>
           );
         })}
-
-        {last < rows && <div style={{ height: (rows - last) * metrics.rowHeight }} />}
       </div>
 
       {marquee && (

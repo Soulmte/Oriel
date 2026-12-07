@@ -77,6 +77,11 @@ export function DiskCleanupPage() {
   const notify = useExplorer((state) => state.notify);
   const drives = useExplorer((state) => state.drives);
   const currentFolder = useExplorer((state) => state.path);
+  // Disk cleanup works on letters only; a WSL share has no drive letter.
+  const currentFolderIsWsl =
+    !!currentFolder &&
+    (currentFolder.toLowerCase().startsWith("\\\\wsl.localhost\\") ||
+      currentFolder.toLowerCase().startsWith("\\\\wsl$\\"));
 
   const [viewPath, setViewPath] = useState("C:\\");
   const [pathDraft, setPathDraft] = useState("C:\\");
@@ -628,7 +633,9 @@ export function DiskCleanupPage() {
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-[8px] bg-black/[0.025] px-2.5 py-2 dark:bg-white/[0.03]">
           <span className="shrink-0 text-[11px] text-mac-muted">检索范围</span>
           <div className="flex flex-wrap gap-1">
-            {drives.map((drive) => {
+            {drives
+              .filter((drive) => drive.kind !== "wsl")
+              .map((drive) => {
               const active = viewPath
                 .toLowerCase()
                 .startsWith(drive.path.toLowerCase());
@@ -649,7 +656,7 @@ export function DiskCleanupPage() {
                 </button>
               );
             })}
-            {currentFolder && (
+            {currentFolder && !currentFolderIsWsl && (
               <button
                 type="button"
                 onClick={() => navigateTo(currentFolder)}

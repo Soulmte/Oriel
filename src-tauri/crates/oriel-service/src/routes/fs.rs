@@ -331,6 +331,7 @@ pub async fn index_build(Json(body): Json<IndexBuildBody>) -> ApiResult<Json<Val
     } else {
         drives::list(false)
             .into_iter()
+            .filter(|drive| drive.kind != "wsl")
             .map(|drive| drive.path)
             .collect()
     };
@@ -394,6 +395,7 @@ pub async fn search_stream(
         Some("disk") => vec![search::disk_root_for(&target)],
         Some("all") => drives::list(false)
             .into_iter()
+            .filter(|drive| drive.kind != "wsl")
             .map(|drive| drive.path)
             .collect(),
         _ => vec![target.clone()],
