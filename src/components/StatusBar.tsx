@@ -3,6 +3,7 @@ import { useExplorer } from "../store/explorer";
 import { api } from "../lib/api";
 import { clsx } from "clsx";
 import { SFXmark } from "sf-symbols-lib/dualtone";
+import { Shield, ShieldCheck } from "lucide-react";
 import { formatBytes, startsWithPath } from "../lib/format";
 import { filterEntriesByTags } from "../lib/tags";
 import { SelectionActions } from "./SelectionActions";
@@ -21,6 +22,7 @@ export function StatusBar() {
   const drives = useExplorer((state) => state.drives);
   const path = useExplorer((state) => state.path);
   const platform = useExplorer((state) => state.system?.platform ?? "win32");
+  const elevated = useExplorer((state) => state.system?.elevated);
   const error = useExplorer((state) => state.error);
   const online = useExplorer((state) => state.online);
   const folderSizes = useExplorer((state) => state.folderSizes);
@@ -221,6 +223,25 @@ export function StatusBar() {
         {currentDrive && currentDrive.total > 0 && (
           <span className="border-l border-mac-line pl-2">
             可用 {formatBytes(currentDrive.free)}
+          </span>
+        )}
+        {elevated !== undefined && (
+          <span
+            className="flex items-center gap-1 border-l border-mac-line pl-2 whitespace-nowrap"
+            title={
+              elevated
+                ? "以管理员身份运行，可处理系统文件和权限"
+                : "普通权限运行，系统级操作需要以管理员身份重启"
+            }
+          >
+            {elevated ? (
+              <ShieldCheck size={11} className="text-[#34c759]" aria-hidden="true" />
+            ) : (
+              <Shield size={11} className="text-mac-muted" aria-hidden="true" />
+            )}
+            <span className={elevated ? "text-mac-text" : undefined}>
+              {elevated ? "管理员" : "标准用户"}
+            </span>
           </span>
         )}
       </span>

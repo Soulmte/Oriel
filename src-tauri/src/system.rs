@@ -11,7 +11,7 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -142,6 +142,40 @@ fn wait_for_port_to_free(port: u16, limit: Duration) -> bool {
     !api_ready(port)
 }
 
+/// The HTTP service gets its own runtime instead of sharing Tauri's.
+///
+/// After an elevation relaunch Tauri's shared runtime can end up with a wedged
+/// blocking pool: `spawn_blocking` then returns a handle that never resolves, so
+/// every endpoint that touches the disk (listing, processes, cleanup, ACLs)
+/// stays pending forever while `/api/health` still answers. Serving on a
+/// dedicated runtime keeps the service isolated from that state.
+fn service_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("oriel-service")
+            .build()
+            .expect("service runtime")
+    })
+}
+
+/// A healthy pool answers a trivial blocking task at once. Logging a failure
+/// points a future "every tool spins" report at the real cause.
+fn probe_blocking_pool() {
+    let ok = service_runtime().block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::task::spawn_blocking(|| ()),
+        )
+        .await
+        .is_ok()
+    });
+    if !ok {
+        log("service blocking pool did not respond");
+    }
+}
+
 /// Starts the embedded service unless a matching one already answers.
 pub fn ensure_service(app: &AppHandle) {
     let port = api_port();
@@ -167,7 +201,7 @@ pub fn ensure_service(app: &AppHandle) {
         // The updater reads its mirror settings from `option_env!` in
         // oriel-service; do not shadow them with runtime overrides here.
         let state = oriel_service::AppState::new(port, expected.clone());
-        tauri::async_runtime::spawn(async move {
+        service_runtime().spawn(async move {
             let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
             if let Err(error) = oriel_service::serve(state, address).await {
                 log(&format!("service stopped: {error}"));
@@ -178,6 +212,8 @@ pub fn ensure_service(app: &AppHandle) {
         let deadline = Instant::now() + Duration::from_secs(8);
         while Instant::now() < deadline {
             if health_version(port).as_deref() == Some(expected.as_str()) {
+                log(&format!("service ready on {port} (attempt {attempt})"));
+                probe_blocking_pool();
                 return;
             }
             std::thread::sleep(Duration::from_millis(120));

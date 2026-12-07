@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ToggleButton, ToggleButtonGroup } from "@heroui/react";
 import { SFGearshapeFill } from "sf-symbols-lib/dualtone";
+import { Shield, ShieldCheck } from "lucide-react";
 import { useExplorer } from "../../store/explorer";
 import { isNativeShellAvailable } from "../../lib/shell";
 import { errorMessage } from "../../lib/api";
@@ -55,6 +56,7 @@ export function SettingsSystem() {
   const notify = useExplorer((state) => state.notify);
   const confirmDelete = useExplorer((state) => state.confirmDelete);
   const setConfirmDelete = useExplorer((state) => state.setConfirmDelete);
+  const elevated = useExplorer((state) => state.system?.elevated);
   const native = isNativeShellAvailable();
 
   const [autostart, setAutostart] = useState(() => readFlag(AUTOSTART_KEY, false));
@@ -314,16 +316,36 @@ export function SettingsSystem() {
         </SettingsRow>
 
         <SettingsRow
+          title="当前权限"
+          detail={
+            elevated
+              ? "以管理员身份运行，可以处理系统文件和权限"
+              : "以普通权限运行，系统级操作需要以管理员身份重启"
+          }
+        >
+          <span className="flex items-center gap-1 text-[12px]">
+            {elevated ? (
+              <ShieldCheck size={12} className="text-[#34c759]" aria-hidden="true" />
+            ) : (
+              <Shield size={12} className="text-mac-muted" aria-hidden="true" />
+            )}
+            <span className={elevated ? "text-mac-text" : "text-mac-muted"}>
+              {elevated ? "管理员" : "标准用户"}
+            </span>
+          </span>
+        </SettingsRow>
+
+        <SettingsRow
           title="以管理员身份重启"
           detail="处理系统级目录或卸载残留时需要更高权限；以管理员运行期间，Windows 会阻止从资源管理器拖入文件"
         >
           <button
             type="button"
-            disabled={!native}
+            disabled={!native || elevated === true}
             onClick={() => void relaunchElevated()}
             className={SETTINGS_BUTTON}
           >
-            重启并提权
+            {elevated === true ? "已经是管理员" : "重启并提权"}
           </button>
         </SettingsRow>
       </SettingsSection>

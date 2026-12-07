@@ -4,7 +4,7 @@
  */
 
 export const APP_NAME = "Oriel";
-export const APP_VERSION = "0.4.1";
+export const APP_VERSION = "0.4.2";
 export const DEFAULT_API_PORT = 8787;
 export const DEFAULT_API_BASE_URL = `http://127.0.0.1:${DEFAULT_API_PORT}`;
 
@@ -70,6 +70,8 @@ export interface SystemInfoDto {
   sep: string;
   appVersion: string;
   nodeVersion: string;
+  /** Whether the app runs with administrator rights. */
+  elevated: boolean;
 }
 
 export interface SearchResponse {

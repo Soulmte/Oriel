@@ -12,6 +12,8 @@ pub struct SystemInfo {
     pub sep: &'static str,
     pub app_version: String,
     pub node_version: String,
+    /// Whether this process can touch system files and ACLs.
+    pub elevated: bool,
 }
 
 fn hostname() -> String {
@@ -30,5 +32,6 @@ pub fn info(app_version: &str) -> SystemInfo {
         sep: "\\",
         app_version: app_version.to_string(),
         node_version: "rust".to_string(),
+        elevated: crate::acl::elevated(),
     }
 }

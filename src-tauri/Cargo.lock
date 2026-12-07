@@ -2851,7 +2851,7 @@ dependencies = [
 
 [[package]]
 name = "oriel"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "oriel-core",
  "oriel-service",
@@ -2862,12 +2862,13 @@ dependencies = [
  "tauri-plugin-drag",
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
+ "tokio",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "oriel-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -2882,7 +2883,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-service"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "axum",
  "base64 0.22.1",

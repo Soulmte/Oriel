@@ -2,7 +2,7 @@
 members = ["crates/oriel-core", "crates/oriel-service"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 license = "MIT"
 rust-version = "1.82"
@@ -71,6 +71,7 @@ serde.workspace = true
 serde_json.workspace = true
 oriel-core = { path = "crates/oriel-core" }
 oriel-service = { path = "crates/oriel-service" }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 
 [profile.release]
 codegen-units = 1
