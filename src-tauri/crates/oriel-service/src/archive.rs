@@ -289,6 +289,7 @@ fn to_entry(location: &Location, raw: &RawEntry) -> Entry {
         birthtime_ms: raw.mtime_ms,
         readonly: true,
         is_link: false,
+        cloud: None,
     }
 }
 
@@ -333,6 +334,7 @@ pub fn list(target: &str) -> Result<(String, Option<String>, Vec<Entry>), CoreEr
                 hidden: first.starts_with('.'),
                 readonly: true,
                 is_link: false,
+                cloud: None,
             });
         } else {
             names.insert(first.to_string(), to_entry(&location, item));
@@ -368,6 +370,7 @@ pub fn stat(target: &str) -> Result<Entry, CoreError> {
             hidden: false,
             readonly: true,
             is_link: false,
+            cloud: None,
         });
     }
     let raw = list_raw(&location.archive)?;

@@ -33,9 +33,29 @@ pub struct Entry {
     pub hidden: bool,
     pub readonly: bool,
     pub is_link: bool,
+    /// Cloud placeholder state for OneDrive-style files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<&'static str>,
 }
 
 const MARKER: u64 = 11644473600000;
+
+/// Win32 attribute bits for cloud-backed files. These are stable ABI values,
+/// so reading them numerically keeps working on SDK versions whose bindings
+/// omit the newer names.
+const ATTR_OFFLINE: u32 = 0x0000_1000;
+const ATTR_RECALL_ON_OPEN: u32 = 0x0004_0000;
+const ATTR_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+
+fn cloud_status(attributes: u32) -> Option<&'static str> {
+    if attributes & ATTR_OFFLINE != 0 {
+        return Some("offline");
+    }
+    if attributes & (ATTR_RECALL_ON_OPEN | ATTR_RECALL_ON_DATA_ACCESS) != 0 {
+        return Some("cloud");
+    }
+    None
+}
 
 fn filetime_to_ms(time: &FILETIME) -> i64 {
     let ticks = ((time.dwHighDateTime as u64) << 32) | time.dwLowDateTime as u64;
@@ -138,6 +158,7 @@ impl RawEntry {
             hidden: self.is_hidden(),
             readonly: self.attributes & FILE_ATTRIBUTE_READONLY.0 != 0,
             is_link: self.is_link(),
+            cloud: cloud_status(self.attributes),
         }
     }
 }
@@ -183,6 +204,38 @@ pub fn enumerate(directory: &str) -> Result<Vec<RawEntry>> {
     Ok(entries)
 }
 
+/// Whether a directory holds at least one entry (`.`/`..` excluded). Stops at
+/// the first child instead of reading the whole directory.
+pub fn has_children(directory: &str) -> bool {
+    let pattern = join(directory, "*");
+    let wide = wide_path(&pattern);
+    let mut data = WIN32_FIND_DATAW::default();
+    let Ok(handle) = (unsafe {
+        FindFirstFileExW(
+            PCWSTR(wide.as_ptr()),
+            FindExInfoBasic,
+            &mut data as *mut _ as *mut _,
+            FindExSearchNameMatch,
+            None,
+            FIND_FIRST_EX_LARGE_FETCH,
+        )
+    }) else {
+        return false;
+    };
+    loop {
+        let name = name_from_buffer(&data.cFileName);
+        if !name.is_empty() && name != "." && name != ".." {
+            let _ = unsafe { FindClose(handle) };
+            return true;
+        }
+        if unsafe { FindNextFileW(handle, &mut data) }.is_err() {
+            break;
+        }
+    }
+    let _ = unsafe { FindClose(handle) };
+    false
+}
+
 fn map_find_error(error: windows::core::Error, directory: &str) -> CoreError {
     let code = error.code().0 as u32;
     match code & 0xFFFF {
@@ -193,8 +246,7 @@ fn map_find_error(error: windows::core::Error, directory: &str) -> CoreError {
     }
 }
 
-pub fn read_directory(directory: &str, show_hidden: bool) -> Result<Vec<Entry>> {
-    let raw = enumerate(directory)?;
+pub fn read_directory(directory: &str, show_hidden: bool) -> Result<Vec<Entry>> {    let raw = enumerate(directory)?;
     let mut entries: Vec<Entry> = raw
         .iter()
         .filter(|entry| show_hidden || !entry.is_hidden())
@@ -265,6 +317,7 @@ pub fn stat(target: &str) -> Result<Entry> {
         hidden: is_hidden(data.dwFileAttributes, &name),
         readonly: data.dwFileAttributes & FILE_ATTRIBUTE_READONLY.0 != 0,
         is_link: data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0,
+        cloud: cloud_status(data.dwFileAttributes),
     })
 }
 

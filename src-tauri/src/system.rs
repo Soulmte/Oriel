@@ -452,6 +452,7 @@ pub fn set_tray_visible(
 #[tauri::command]
 pub fn relaunch_elevated(app: AppHandle) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    log("elevate: spawning helper");
     Command::new(&exe)
         .arg("--elevate-helper")
         .arg(std::process::id().to_string())
@@ -461,18 +462,36 @@ pub fn relaunch_elevated(app: AppHandle) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|error| format!("无法重启 Oriel：{error}"))?;
+    log("elevate: exiting for the helper");
     app.exit(0);
+    // `app.exit` asks the event loop to stop. If teardown wedges, the old
+    // instance stays alive, keeps the port and the single-instance mutex, and
+    // the elevated instance forwards back into a half-dead window. The helper
+    // is already running, so a forced exit after a grace period is safe.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(5));
+        log("elevate: forced exit");
+        std::process::exit(0);
+    });
     Ok(())
 }
 
 /// Entry point for the helper spawned by `relaunch_elevated`.
 pub fn run_elevate_helper(parent_pid: u32) {
+    log("elevate: helper waiting for the old instance");
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && oriel_core::apps::process_running(parent_pid) {
         std::thread::sleep(Duration::from_millis(250));
     }
+    if oriel_core::apps::process_running(parent_pid) {
+        // Launching a second instance while the old one still owns the port and
+        // the single-instance mutex leaves both halves unusable; do nothing.
+        log("elevate: old instance still running, aborting");
+        return;
+    }
 
     let Ok(exe) = std::env::current_exe() else {
+        log("elevate: current_exe failed");
         return;
     };
     let verb = wide("runas");
@@ -485,12 +504,14 @@ pub fn run_elevate_helper(parent_pid: u32) {
         nShow: windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    unsafe {
-        let _ = windows::Win32::UI::Shell::ShellExecuteExW(&mut info);
+    let result = unsafe {
+        let result = windows::Win32::UI::Shell::ShellExecuteExW(&mut info);
         if !info.hProcess.is_invalid() {
             let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
         }
-    }
+        result
+    };
+    log(&format!("elevate: ShellExecuteEx runas ok={}", result.is_ok()));
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -946,6 +967,25 @@ pub fn repair_folder_handler() {
 /// once per launch repairs that (and a stale exe path after an update).
 pub fn repair_default_handler() {
     if default_handler_installed() {
+        // Older builds also redirected Drive\shell\open, so AutoPlay opened
+        // Oriel on every USB insert. Drop that override once, if it is ours.
+        let ours = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_lowercase()))
+            .map(|name| {
+                registry_default_value(DRIVE_OPEN_KEY)
+                    .map(|value| value.to_lowercase().contains(&name))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if ours {
+            let _ = reg(&[
+                "delete",
+                r"HKCU\Software\Classes\Drive\shell\open",
+                "/f",
+            ])
+            .status();
+        }
         let _ = set_default_file_manager(true);
     }
 }
@@ -990,26 +1030,26 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
     }
 
     // Verify instead of trusting the exit code: a half-written key is worse
-    // than a clear failure.
-    for (index, key) in [DIRECTORY_OPEN_KEY, DRIVE_OPEN_KEY].iter().enumerate() {
-        let status = reg(&[
-            "add",
-            key,
-            "/ve",
-            "/t",
-            "REG_SZ",
-            "/d",
-            &format!("{exe} \"%1\""),
-            "/f",
-        ])
-        .status();
-        let ok = status.map(|status| status.success()).unwrap_or(false);
-        // The folder key is what actually takes over; the drive one is a bonus.
-        if index == 0 && (!ok || !default_handler_installed()) {
-            return Err("无法写入文件夹关联，请确认安全软件没有拦截注册表写入".into());
-        }
-        clear_delegate(key);
+    // than a clear failure. Only folders are taken over: redirecting the Drive
+    // open verb made AutoPlay launch Oriel whenever a USB stick was inserted,
+    // so drives keep their own handler (the drive context menu still offers
+    // “用 Oriel 打开”).
+    let status = reg(&[
+        "add",
+        DIRECTORY_OPEN_KEY,
+        "/ve",
+        "/t",
+        "REG_SZ",
+        "/d",
+        &format!("{exe} \"%1\""),
+        "/f",
+    ])
+    .status();
+    let ok = status.map(|status| status.success()).unwrap_or(false);
+    if !ok || !default_handler_installed() {
+        return Err("无法写入文件夹关联，请确认安全软件没有拦截注册表写入".into());
     }
+    clear_delegate(DIRECTORY_OPEN_KEY);
 
     // `Folder` is the generic class some callers ask for; point its verbs at
     // Oriel too (the plain command is what those callers run).

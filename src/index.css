@@ -6,25 +6,27 @@
     "SF Pro Text", "SF Pro Display", "Segoe UI Variable Text", "Segoe UI",
     "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
 
-  --color-mac-bg: #f2f2f4;
+  --color-mac-bg: #eceef2;
+  --color-mac-canvas: #f7f8fa;
   --color-mac-surface: #ffffff;
-  --color-mac-chrome: #f6f6f8;
-  --color-mac-sidebar: #e8e9ed;
+  --color-mac-chrome: #f9fafc;
+  --color-mac-sidebar: #e7e9ed;
   --color-mac-text: #1d1d1f;
   --color-mac-muted: #78787f;
-  --color-mac-line: rgba(0, 0, 0, 0.08);
+  --color-mac-line: rgba(0, 0, 0, 0.09);
   --color-mac-blue: #0a84ff;
   --color-mac-blue-soft: rgba(10, 132, 255, 0.16);
 }
 
 .dark {
-  --color-mac-bg: #1b1b1d;
-  --color-mac-surface: #202022;
-  --color-mac-chrome: #2a2a2c;
-  --color-mac-sidebar: #202022;
+  --color-mac-bg: #141416;
+  --color-mac-canvas: #1b1b1d;
+  --color-mac-surface: #252527;
+  --color-mac-chrome: #2c2c2f;
+  --color-mac-sidebar: #212124;
   --color-mac-text: #f2f2f4;
   --color-mac-muted: #9a9aa1;
-  --color-mac-line: rgba(255, 255, 255, 0.09);
+  --color-mac-line: rgba(255, 255, 255, 0.1);
   --color-mac-blue: #0a84ff;
   --color-mac-blue-soft: rgba(10, 132, 255, 0.24);
 }
@@ -399,6 +401,95 @@ html[data-motion="reduced"] *::after {
   color: #56b6c2;
 }
 
+/*
+ * Syntax colours for the info panel's text preview. Same token names as Quick
+ * Look; only the palette follows the theme (the panel is light by default).
+ */
+.info-code {
+  --tok-comment: #8a8f98;
+  --tok-punctuation: #6b7280;
+  --tok-keyword: #a626a4;
+  --tok-string: #4e8a3f;
+  --tok-number: #b76b01;
+  --tok-function: #4078f2;
+  --tok-type: #c18401;
+  --tok-property: #e45649;
+  --tok-operator: #0184bc;
+}
+
+:is(.dark, [data-theme="dark"]) .info-code {
+  --tok-comment: #7f848e;
+  --tok-punctuation: #8b909a;
+  --tok-keyword: #c678dd;
+  --tok-string: #98c379;
+  --tok-number: #d19a66;
+  --tok-function: #61afef;
+  --tok-type: #e5c07b;
+  --tok-property: #e06c75;
+  --tok-operator: #56b6c2;
+}
+
+.info-code .tok-comment,
+.info-code .tok-prolog,
+.info-code .tok-doctype,
+.info-code .tok-cdata {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+
+.info-code .tok-punctuation {
+  color: var(--tok-punctuation);
+}
+
+.info-code .tok-keyword,
+.info-code .tok-atrule,
+.info-code .tok-important,
+.info-code .tok-control {
+  color: var(--tok-keyword);
+}
+
+.info-code .tok-string,
+.info-code .tok-char,
+.info-code .tok-regex,
+.info-code .tok-attr-value,
+.info-code .tok-inserted {
+  color: var(--tok-string);
+}
+
+.info-code .tok-number,
+.info-code .tok-boolean,
+.info-code .tok-constant,
+.info-code .tok-symbol {
+  color: var(--tok-number);
+}
+
+.info-code .tok-function {
+  color: var(--tok-function);
+}
+
+.info-code .tok-class-name,
+.info-code .tok-builtin,
+.info-code .tok-namespace,
+.info-code .tok-type {
+  color: var(--tok-type);
+}
+
+.info-code .tok-property,
+.info-code .tok-attr-name,
+.info-code .tok-selector,
+.info-code .tok-tag,
+.info-code .tok-variable,
+.info-code .tok-deleted,
+.info-code .tok-parameter {
+  color: var(--tok-property);
+}
+
+.info-code .tok-operator,
+.info-code .tok-entity,
+.info-code .tok-url {
+  color: var(--tok-operator);
+}
+
 @keyframes mac-quicklook-in {
   from {
     opacity: 0;
@@ -446,6 +537,73 @@ html[data-motion="reduced"] *::after {
 .accent-fill {
   background-color: var(--color-mac-blue);
   background-image: var(--accent-gradient, none);
+}
+
+/*
+ * Selection: the configured accent gradient at low strength. A solid accent
+ * fill hid the icon's own colours behind a vivid wash; this keeps the gradient
+ * visible while the artwork inside stays readable.
+ */
+.accent-selection {
+  background-color: color-mix(in srgb, var(--color-mac-blue) 16%, transparent);
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-mac-blue) 24%, transparent) 0%,
+    color-mix(in srgb, var(--accent-to, var(--color-mac-blue)) 24%, transparent) 100%
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--color-mac-blue) 34%, transparent);
+}
+
+.dark .accent-selection {
+  background-color: color-mix(in srgb, var(--color-mac-blue) 22%, transparent);
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--color-mac-blue) 32%, transparent) 0%,
+    color-mix(in srgb, var(--accent-to, var(--color-mac-blue)) 32%, transparent) 100%
+  );
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--color-mac-blue) 44%, transparent);
+}
+
+/*
+ * Menu highlight: the same accent gradient as the selected tiles, but solid
+ * enough for white text. No transition here — a menu row follows the pointer
+ * instantly; fading between rows is what read as flicker.
+ */
+.menu-item-accent:hover,
+.menu-item-accent.is-open {
+  background-color: var(--color-mac-blue);
+  background-image: linear-gradient(
+    135deg,
+    var(--color-mac-blue) 0%,
+    var(--accent-to, var(--color-mac-blue)) 100%
+  );
+  color: #fff;
+}
+
+.menu-item-danger:hover,
+.menu-item-danger.is-open {
+  background-color: #ff453a;
+  background-image: linear-gradient(135deg, #ff453a 0%, #ff2d55 100%);
+  color: #fff;
+}
+
+/*
+ * Thumbnail edge. A white PDF/Office/text page on a light window had no
+ * boundary at all. `drop-shadow` follows the rendered alpha, so the edge wraps
+ * the artwork instead of the square letterbox around a portrait page.
+ */
+.thumb-frame {
+  filter: drop-shadow(0.5px 0.5px 0 rgba(0, 0, 0, 0.32))
+    drop-shadow(-0.5px -0.5px 0 rgba(0, 0, 0, 0.32))
+    drop-shadow(0 2px 5px rgba(0, 0, 0, 0.18));
+}
+
+:is(.dark, [data-theme="dark"]) .thumb-frame {
+  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.16))
+    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.16))
+    drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
 }
 
 /*

@@ -33,6 +33,9 @@ export function useAppearanceEffects(): void {
         ? `linear-gradient(135deg, ${color} 0%, ${appearance.accentTo} 100%)`
         : "none",
     );
+    // The selection wash mixes each stop with transparency, so it needs the
+    // second stop on its own.
+    root.style.setProperty("--accent-to", appearance.accentTo || color);
   }, [appearance.accent, appearance.customAccent, appearance.accentTo]);
 
   useEffect(() => {

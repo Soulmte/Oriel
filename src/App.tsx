@@ -6,32 +6,33 @@ import { useShortcuts } from "./hooks/useShortcuts";
 import { useTabPersistence } from "./hooks/useTabPersistence";
 import { useClipboardSync } from "./hooks/useClipboardSync";
 import { useAppearanceEffects } from "./hooks/useAppearanceEffects";
+import { useViewResize } from "./hooks/useViewResize";
 import { useNativeDrop } from "./hooks/useNativeDrop";
-import { AppProviders } from "./components/AppProviders";
-import { TitleBar } from "./components/TitleBar";
-import { Sidebar } from "./components/Sidebar";
-import { Toolbar } from "./components/Toolbar";
-import { ContentArea } from "./components/ContentArea";
-import { PreviewPanel } from "./components/PreviewPanel";
-import { QuickLook } from "./components/QuickLook";
-import { StatusBar } from "./components/StatusBar";
-import { ContextMenuLayer } from "./components/ContextMenuLayer";
-import { Dialogs } from "./components/Dialogs";
-import { BatchRenameDialog } from "./components/BatchRenameDialog";
-import { ToastHost } from "./components/ToastHost";
-import { UpdatePopup } from "./components/UpdatePopup";
-import { SettingsPage } from "./components/SettingsPage";
-import { HomePage } from "./components/HomePage";
-import { RecycleBin } from "./components/RecycleBin";
-import { ProcessesPage } from "./components/ProcessesPage";
-import { PortsPage } from "./components/PortsPage";
-import { DiskCleanupPage } from "./components/DiskCleanupPage";
-import { UninstallerPage } from "./components/UninstallerPage";
-import { DuplicatesPage } from "./components/DuplicatesPage";
-import { ImageBedPage } from "./components/ImageBedPage";
-import { OperationsPanel } from "./components/OperationsPanel";
-import { MultiPane } from "./components/multi/MultiPane";
-import { SplitToolbar } from "./components/multi/SplitToolbar";
+import { AppProviders } from "./components/app/AppProviders";
+import { TitleBar } from "./components/chrome/TitleBar";
+import { Sidebar } from "./components/chrome/Sidebar";
+import { Toolbar } from "./components/chrome/Toolbar";
+import { ContentArea } from "./components/files/ContentArea";
+import { PreviewPanel } from "./components/preview/PreviewPanel";
+import { QuickLook } from "./components/preview/QuickLook";
+import { StatusBar } from "./components/chrome/StatusBar";
+import { ContextMenuLayer } from "./components/files/ContextMenuLayer";
+import { Dialogs } from "./components/dialogs/Dialogs";
+import { BatchRenameDialog } from "./components/dialogs/BatchRenameDialog";
+import { ToastHost } from "./components/shared/ToastHost";
+import { UpdatePopup } from "./components/dialogs/UpdatePopup";
+import { SettingsPage } from "./components/settings/SettingsPage";
+import { HomePage } from "./components/pages/HomePage";
+import { RecycleBin } from "./components/pages/RecycleBin";
+import { ProcessesPage } from "./components/tools/ProcessesPage";
+import { PortsPage } from "./components/tools/PortsPage";
+import { DiskCleanupPage } from "./components/tools/DiskCleanupPage";
+import { UninstallerPage } from "./components/tools/UninstallerPage";
+import { DuplicatesPage } from "./components/tools/DuplicatesPage";
+import { ImageBedPage } from "./components/tools/ImageBedPage";
+import { OperationsPanel } from "./components/shared/OperationsPanel";
+import { MultiPane } from "./components/files/multi/MultiPane";
+import { SplitToolbar } from "./components/files/multi/SplitToolbar";
 
 function ExplorerShell() {
   const init = useExplorer((state) => state.init);
@@ -87,14 +88,43 @@ function ExplorerShell() {
   useTabPersistence();
   useClipboardSync();
   useAppearanceEffects();
+  useViewResize();
   useNativeDrop();
+
+  // USB sticks and phones come and go while the window is open. The native
+  // device watcher (src-tauri/src/device_watch.rs) emits an event the moment
+  // Windows reports the change; the slow interval is only a fallback for the
+  // browser dev server, and focus catches anything missed while hidden.
+  useEffect(() => {
+    const refresh = () => void useExplorer.getState().loadDrives(true);
+    const timer = setInterval(refresh, 30_000);
+    window.addEventListener("focus", refresh);
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    if (isTauri()) {
+      void import("@tauri-apps/api/event").then(async ({ listen }) => {
+        const stop = await listen("oriel:drives-changed", refresh);
+        if (disposed) stop();
+        else unlisten = stop;
+      });
+    }
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      unlisten?.();
+    };
+  }, []);
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-mac-bg text-mac-text">
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
-        <main className="relative flex min-w-0 flex-1 flex-col bg-mac-surface">
+        <main
+          data-file-canvas={route === "files" ? "" : undefined}
+          className="relative flex min-w-0 flex-1 flex-col bg-mac-canvas"
+        >
           {route === "home" ? (
             <HomePage />
           ) : route === "settings" ? (

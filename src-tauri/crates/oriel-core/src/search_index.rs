@@ -675,6 +675,7 @@ impl IndexManager {
                     hidden: false,
                     readonly: readonly != 0,
                     is_link: is_link != 0,
+                    cloud: None,
                 })
             })
             .ok()?;

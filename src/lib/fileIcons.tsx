@@ -18,7 +18,6 @@ import {
   SFDocumentFill,
   SFExternaldriveFill,
   SFFilmFill,
-  SFFolderFill,
   SFGearshapeFill,
   SFKeyFill,
   SFLink,
@@ -84,19 +83,21 @@ import {
   siXml,
   siYaml,
 } from "simple-icons";
-import { Thumbnail } from "../components/Thumbnail";
-import { api } from "./api";
+import { Thumbnail } from "../components/files/Thumbnail";
+import { FolderIcon } from "../components/files/FolderIcon";
+import { useLocationIcon } from "../hooks/useLocationIcon";
+import { useFolderHasContent } from "../hooks/useFolderState";
+import { isTransportStream } from "./fileTypes";
 
 type SFIcon = ComponentType<SFIconProps>;
 
 /**
- * Two icon languages:
+ * Two icon languages, the same restraint Finder uses:
  *
- * - Documents look like an Office file: white page, folded corner, faint
- *   content lines and a coloured badge with the type's letter at the bottom
- *   left (a `.md` file is a Word-style page with a grey "M").
- * - Source code keeps the language's own logo, drawn in its brand colour with
- *   no page behind it.
+ * - Documents and source files share one Office-style page; source files add a
+ *   language-coloured badge/monogram instead of a wall of brand logos.
+ * - A few project files (package.json, Dockerfile, .gitignore…) keep their real
+ *   brand logo, because the name is the identity there.
  */
 type BadgeContent =
   | { kind: "label"; text: string }
@@ -105,22 +106,11 @@ type BadgeContent =
 type FileVisual =
   | { kind: "page"; background: string; content: BadgeContent }
   | { kind: "brand"; path: string; color: string }
-  | { kind: "glyph"; Icon: SFIcon; color: string };
-
-/** Formats the browser (and the thumbnail endpoint) can render as an image. */
-const THUMBNAIL_EXTENSIONS = new Set([
-  "png",
-  "jpg",
-  "jpeg",
-  "jfif",
-  "webp",
-  "gif",
-  "bmp",
-  "avif",
-  "tif",
-  "tiff",
-  "svg",
-]);
+  | { kind: "glyph"; Icon: SFIcon; color: string }
+  /** A page with a stitched zipper, for archives. */
+  | { kind: "archive"; label: string }
+  /** A page with a drawn motif for a common, distinctive format family. */
+  | { kind: "emblem"; design: "font" | "disc" | "database" | "key"; color: string };
 
 function doc(text: string, background: string): FileVisual {
   return { kind: "page", background, content: { kind: "label", text } };
@@ -162,6 +152,26 @@ function brand(
 /** A plain coloured symbol — used where no single brand fits (e.g. "SQL"). */
 function glyph(Icon: SFIcon, color: string): FileVisual {
   return { kind: "glyph", Icon, color };
+}
+
+/** Archives get their own zippered page so they never read as another document. */
+function archive(ext: string): FileVisual {
+  return { kind: "archive", label: ext.toUpperCase().slice(0, 3) };
+}
+
+/** The dominant colour of a visual, used for badges and menu icons. */
+function accentOf(visual: FileVisual): string {
+  switch (visual.kind) {
+    case "page":
+      return visual.background;
+    case "brand":
+    case "glyph":
+      return visual.color;
+    case "archive":
+      return "#c9942f";
+    case "emblem":
+      return visual.color;
+  }
 }
 
 const documentVisual = media(SFDocumentFill, "#6f7278");
@@ -288,17 +298,17 @@ const extVisuals: Record<string, FileVisual> = {
   aiff: media(SFMusicNote, "#e0447f"),
 
   // Archives
-  zip: glyph(SFArchiveboxFill, "#c9942f"),
-  rar: glyph(SFArchiveboxFill, "#c9942f"),
-  "7z": glyph(SFArchiveboxFill, "#c9942f"),
-  tar: glyph(SFArchiveboxFill, "#c9942f"),
-  gz: glyph(SFArchiveboxFill, "#c9942f"),
-  bz2: glyph(SFArchiveboxFill, "#c9942f"),
-  xz: glyph(SFArchiveboxFill, "#c9942f"),
-  zst: glyph(SFArchiveboxFill, "#c9942f"),
-  cab: glyph(SFArchiveboxFill, "#c9942f"),
-  deb: glyph(SFArchiveboxFill, "#c9942f"),
-  rpm: glyph(SFArchiveboxFill, "#c9942f"),
+  zip: archive("zip"),
+  rar: archive("rar"),
+  "7z": archive("7z"),
+  tar: archive("tar"),
+  gz: archive("gz"),
+  bz2: archive("bz2"),
+  xz: archive("xz"),
+  zst: archive("zst"),
+  cab: archive("cab"),
+  deb: archive("deb"),
+  rpm: archive("rpm"),
 
   // Executables, shortcuts, disk images
   exe: media(SFAppFill, "#2f7bff"),
@@ -483,13 +493,11 @@ const moreExtVisuals: Record<string, FileVisual> = {
   mb: glyph(SFCubeFill, "#59b7a8"),
 
   // Video / audio
-  mts: media(SFFilmFill, "#7c5cff"),
   m2ts: media(SFFilmFill, "#7c5cff"),
   vob: media(SFFilmFill, "#7c5cff"),
   rmvb: media(SFFilmFill, "#7c5cff"),
   "3gp": media(SFFilmFill, "#7c5cff"),
   ogv: media(SFFilmFill, "#7c5cff"),
-  ts: media(SFFilmFill, "#7c5cff"),
   m3u8: media(SFFilmFill, "#7c5cff"),
   mid: media(SFMusicNote, "#e0447f"),
   midi: media(SFMusicNote, "#e0447f"),
@@ -504,15 +512,15 @@ const moreExtVisuals: Record<string, FileVisual> = {
   cda: media(SFMusicNote, "#e0447f"),
 
   // Archives and disk images
-  zipx: glyph(SFArchiveboxFill, "#c9942f"),
-  lz: glyph(SFArchiveboxFill, "#c9942f"),
-  lz4: glyph(SFArchiveboxFill, "#c9942f"),
-  lzma: glyph(SFArchiveboxFill, "#c9942f"),
-  arj: glyph(SFArchiveboxFill, "#c9942f"),
-  zpaq: glyph(SFArchiveboxFill, "#c9942f"),
-  xar: glyph(SFArchiveboxFill, "#c9942f"),
-  pkg: glyph(SFArchiveboxFill, "#c9942f"),
-  xapk: glyph(SFArchiveboxFill, "#c9942f"),
+  zipx: archive("zipx"),
+  lz: archive("lz"),
+  lz4: archive("lz4"),
+  lzma: archive("lzma"),
+  arj: archive("arj"),
+  zpaq: archive("zpaq"),
+  xar: archive("xar"),
+  pkg: archive("pkg"),
+  xapk: archive("xapk"),
   apks: media(SFArchiveboxFill, "#2e9d4f"),
   vmdk: media(SFExternaldriveFill, "#6f7278"),
   vdi: media(SFExternaldriveFill, "#6f7278"),
@@ -624,6 +632,33 @@ const moreExtVisuals: Record<string, FileVisual> = {
   nsh: doc("NSH", "#2f6f9a"),
   astro2: doc("A", "#ff5d01"),
 
+  // GPU, shader and game-engine sources
+  cu: doc("CU", "#76b900"),
+  cuh: doc("CU", "#76b900"),
+  metal: doc("MTL", "#8e8e93"),
+  glsl: doc("GL", "#5b8fd6"),
+  vert: doc("VS", "#5b8fd6"),
+  frag: doc("FS", "#5b8fd6"),
+  geom: doc("GS", "#5b8fd6"),
+  comp: doc("CS", "#5b8fd6"),
+  hlsl: doc("HL", "#2f7bbf"),
+  wgsl: doc("WG", "#2f6f8f"),
+  gd: doc("GD", "#478cbf"),
+  tscn: doc("GD", "#478cbf"),
+  tres: doc("GD", "#478cbf"),
+  ino: doc("INO", "#00979d"),
+  pde: doc("PDE", "#006699"),
+  typ: doc("TYP", "#239dad"),
+  ml: doc("ML", "#ec6a00"),
+  mli: doc("ML", "#ec6a00"),
+  re: doc("RE", "#d33a31"),
+  rkt: doc("RKT", "#9e1b32"),
+  scm: doc("SCM", "#7a5aa6"),
+  lisp: doc("LSP", "#8a5cf6"),
+  el: doc("EL", "#8a5cf6"),
+  au3: doc("AU3", "#0d6efd"),
+  vhdl: doc("VHD", "#8a5cf6"),
+
   // Data and notebooks
   rmd: brand(siR),
   qmd: doc("QMD", "#4a7dd6"),
@@ -654,6 +689,65 @@ const moreExtVisuals: Record<string, FileVisual> = {
   kml: doc("KML", "#4a8f5c"),
   kmz: doc("KMZ", "#4a8f5c"),
 };
+
+// Long-tail formats from the icon corpus: files that still deserve a
+// deliberate glyph instead of a hash-coloured monogram.
+Object.assign(moreExtVisuals, {
+  lockb: media(SFCurlybraces, "#cbcb41"),
+  mod: media(SFMusicNote, "#e0447f"),
+  sum: doc("SUM", "#6b7280"),
+  "custom-ext": documentVisual,
+  unknownformat: documentVisual,
+  "файл": documentVisual,
+  "数据": documentVisual,
+});
+
+/**
+ * Families common enough to deserve their own drawn motif instead of a letter
+ * badge: fonts, disc images, databases and keys/certificates. They keep the
+ * document page shape so they still belong to the same family.
+ */
+const EMBLEM_FAMILIES: Array<{
+  design: "font" | "disc" | "database" | "key";
+  color: string;
+  extensions: string[];
+}> = [
+  {
+    design: "font",
+    color: "#3a3a3c",
+    extensions: ["ttf", "otf", "ttc", "woff", "woff2", "eot", "fon", "pfb", "pfm"],
+  },
+  {
+    design: "disc",
+    color: "#7c8aa5",
+    extensions: ["iso", "img", "dmg", "vhd", "vhdx", "vdi", "vmdk", "qcow2", "wim", "esd", "swm"],
+  },
+  {
+    design: "database",
+    color: "#2aa198",
+    extensions: [
+      "db", "sqlite", "sqlite3", "db3", "mdb", "parquet", "sas7bdat", "hdf5", "h5",
+      "avro", "orc", "arrow", "dta", "sav", "mat",
+    ],
+  },
+  {
+    design: "key",
+    color: "#c9a227",
+    extensions: [
+      "pem", "key", "pfx", "p12", "crt", "cer", "csr", "der", "ppk", "gpg", "sig", "asc",
+    ],
+  },
+];
+
+for (const family of EMBLEM_FAMILIES) {
+  for (const extension of family.extensions) {
+    extVisuals[extension] = {
+      kind: "emblem",
+      design: family.design,
+      color: family.color,
+    };
+  }
+}
 
 /**
  * Formats whose name is too long for a badge use their own symbol instead:
@@ -793,6 +887,11 @@ function fallbackVisual(ext: string): FileVisual {
 }
 
 function visualFor(entry: EntryDto): FileVisual {
+  // Resolution order mirrors what Finder does with UTIs: an exact project name
+  // wins, then a file-level ambiguity the suffix cannot answer, then the
+  // extension table, then a monogram. `isTransportStream` is the only
+  // ambiguity we can settle from a listing (size/release name), so a large
+  // `.ts` is a video while a source module stays TypeScript.
   const lower = entry.name.toLowerCase();
   const named = nameVisuals[lower];
   if (named) return named;
@@ -805,6 +904,8 @@ function visualFor(entry: EntryDto): FileVisual {
   }
   if (lower.startsWith("tauri.conf.")) return nameVisuals["tauri.conf.json"] ?? documentVisual;
 
+  if (isTransportStream(entry)) return media(SFFilmFill, "#7c5cff");
+
   if (!entry.ext) return documentVisual;
   const visual = extVisuals[entry.ext] ?? moreExtVisuals[entry.ext];
   if (!visual) return fallbackVisual(entry.ext);
@@ -813,13 +914,21 @@ function visualFor(entry: EntryDto): FileVisual {
   if (symbol) {
     return {
       kind: "page",
-      background:
-        visual.kind === "page" ? visual.background : visual.color,
+      background: accentOf(visual),
       content: { kind: "symbol", Icon: symbol },
     };
   }
 
   return toBadgePage(visual, entry.ext);
+}
+
+/**
+ * Whether an extension has an explicit visual instead of the hash-coloured
+ * monogram. Used by the icon coverage check over a sample corpus.
+ */
+export function hasExplicitVisual(ext: string): boolean {
+  const key = ext.toLowerCase();
+  return key in extVisuals || key in moreExtVisuals;
 }
 
 /**
@@ -855,14 +964,9 @@ export function formatBadgeVisual(ext: string): FileVisual {
   const key = ext.toLowerCase();
   const known = extVisuals[key] ?? moreExtVisuals[key];
 
-  const background =
-    known?.kind === "page"
-      ? known.background
-      : known?.kind === "brand"
-        ? known.color
-        : known?.kind === "glyph"
-          ? known.color
-          : (FALLBACK_BADGES[key.length % FALLBACK_BADGES.length] as string);
+  const background = known
+    ? accentOf(known)
+    : (FALLBACK_BADGES[key.length % FALLBACK_BADGES.length] as string);
 
   const symbol = SYMBOL_BADGES[key];
   if (symbol) {
@@ -881,16 +985,6 @@ export function FormatIcon({ ext, size = 18 }: { ext: string; size?: number }) {
   const visual = formatBadgeVisual(ext);
   if (visual.kind !== "page") return null;
   return <PageIcon visual={visual} size={size} />;
-}
-
-/**
- * Thumbnail URL for image entries, or `undefined` when the entry should keep
- * its generated icon. Kept as a helper so grid and list agree on the rule.
- */
-export function thumbnailFor(entry: EntryDto, size = 160): string | undefined {
-  if (entry.kind !== "file") return undefined;
-  if (!THUMBNAIL_EXTENSIONS.has(entry.ext)) return undefined;
-  return api.thumbnailUrl(entry.path, entry.mtimeMs, size);
 }
 
 /**
@@ -1130,7 +1224,325 @@ function GlyphIcon({
   );
 }
 
-const FORCE_GENERATED_ICON = new Set(["7z"]);
+/**
+ * White page with a stitched zipper instead of another letter badge: an
+ * archive reads as "container" at a glance, and the zipper stays legible at
+ * list size where a big coloured tile just looked heavy.
+ */
+function ArchiveIcon({
+  visual,
+  size,
+  className,
+}: {
+  visual: Extract<FileVisual, { kind: "archive" }>;
+  size: number;
+  className?: string;
+}) {
+  const art = size * 0.86;
+  const inset = (size - art) / 2;
+  const pageWidth = art * 0.8;
+  const pageHeight = art * 0.94;
+  const pageLeft = inset + (art - pageWidth) / 2;
+  const pageTop = inset + (art - pageHeight) / 2;
+  const fold = Math.max(3, Math.round(art * 0.2));
+  const radius = Math.max(2, Math.round(art * 0.06));
+  const zipperX = pageLeft + pageWidth * 0.7;
+  const zipperTop = pageTop + pageHeight * 0.12;
+  const zipperHeight = pageHeight * 0.76;
+  const tooth = Math.max(1.2, art * 0.045);
+  const teeth = Math.max(3, Math.round(zipperHeight / (tooth * 2.1)));
+  const pull = Math.max(3, art * 0.14);
+  return (
+    <span
+      className={clsx("relative shrink-0", className)}
+      style={{
+        width: size,
+        height: size,
+        filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.16))",
+      }}
+    >
+      {/* Page */}
+      <span
+        className="absolute bg-white"
+        style={{
+          left: pageLeft,
+          top: pageTop,
+          width: pageWidth,
+          height: pageHeight,
+          borderRadius: radius,
+          boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.22)",
+          clipPath: `polygon(0 0, calc(100% - ${fold}px) 0, 100% ${fold}px, 100% 100%, 0 100%)`,
+        }}
+      />
+      {/* Folded corner */}
+      <span
+        className="absolute bg-[#e8e8ec]"
+        style={{
+          left: pageLeft + pageWidth - fold,
+          top: pageTop,
+          width: fold,
+          height: fold,
+          clipPath: "polygon(0 0, 100% 100%, 0 100%)",
+          borderTopRightRadius: radius,
+        }}
+      />
+      {/* Zipper teeth, alternating either side of the stitch line */}
+      {Array.from({ length: teeth }, (_, index) => (
+        <span
+          key={index}
+          className="absolute rounded-[1px] bg-[#9a9aa0]"
+          style={{
+            left: zipperX + (index % 2 === 0 ? -tooth * 1.6 : 0),
+            top: zipperTop + index * (zipperHeight / teeth),
+            width: tooth * 1.6,
+            height: tooth,
+          }}
+        />
+      ))}
+      {/* Pull tab */}
+      <span
+        className="absolute rounded-[2px] bg-[#b9b9c0] shadow-[0_0.5px_1px_rgba(0,0,0,0.3)]"
+        style={{
+          left: zipperX - tooth * 0.8,
+          top: zipperTop - pull,
+          width: pull * 0.9,
+          height: pull,
+        }}
+      >
+        <span
+          className="absolute rounded-full bg-white"
+          style={{ inset: pull * 0.28 }}
+        />
+      </span>
+      {/* Type label */}
+      <span
+        className="absolute font-semibold leading-none text-[#8e8e93]"
+        style={{
+          left: pageLeft + pageWidth * 0.12,
+          top: pageTop + pageHeight * 0.8,
+          fontSize: Math.max(4.5, art * 0.13),
+          letterSpacing: "-0.02em",
+        }}
+      >
+        {visual.label}
+      </span>
+    </span>
+  );
+}
+/**
+ * Page with a drawn motif for a format family that is common enough to be
+ * recognized at a glance: a typographic Aa, a disc, a database drum or a key.
+ */
+function EmblemIcon({
+  visual,
+  size,
+  className,
+}: {
+  visual: Extract<FileVisual, { kind: "emblem" }>;
+  size: number;
+  className?: string;
+}) {
+  const art = size * 0.86;
+  const inset = (size - art) / 2;
+  const pageWidth = art * 0.82;
+  const pageHeight = art * 0.94;
+  const pageTop = inset + (art - pageHeight) / 2;
+  const pageLeft = inset + art - pageWidth;
+  const fold = Math.max(3, Math.round(art * 0.2));
+  const radius = Math.max(2, Math.round(art * 0.06));
+  const centerX = pageLeft + pageWidth * 0.44;
+  const centerY = pageTop + pageHeight * 0.5;
+  const motif = art * 0.44;
+
+  return (
+    <span
+      className={clsx("relative shrink-0", className)}
+      style={{
+        width: size,
+        height: size,
+        filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.16))",
+      }}
+    >
+      {/* Page */}
+      <span
+        className="absolute bg-white"
+        style={{
+          left: pageLeft,
+          top: pageTop,
+          width: pageWidth,
+          height: pageHeight,
+          borderRadius: radius,
+          boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.22)",
+          clipPath: `polygon(0 0, calc(100% - ${fold}px) 0, 100% ${fold}px, 100% 100%, 0 100%)`,
+        }}
+      />
+      {/* Folded corner */}
+      <span
+        className="absolute bg-[#e8e8ec]"
+        style={{
+          left: pageLeft + pageWidth - fold,
+          top: pageTop,
+          width: fold,
+          height: fold,
+          clipPath: "polygon(0 0, 100% 100%, 0 100%)",
+          borderTopRightRadius: radius,
+        }}
+      />
+
+      {visual.design === "font" && (
+        <span
+          className="absolute leading-none"
+          style={{
+            left: pageLeft,
+            width: pageWidth - fold * 0.4,
+            textAlign: "center",
+            top: centerY - motif * 0.55,
+            color: visual.color,
+            fontSize: motif * 1.02,
+            fontFamily: 'Georgia, "Times New Roman", serif',
+          }}
+        >
+          Aa
+        </span>
+      )}
+
+      {visual.design === "disc" && (
+        <>
+          <span
+            className="absolute rounded-full"
+            style={{
+              left: centerX - motif / 2,
+              top: centerY - motif / 2,
+              width: motif,
+              height: motif,
+              background:
+                "conic-gradient(from 210deg, #c7d2fe, #a5f3fc, #fde68a, #fecdd3, #c7d2fe)",
+              boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.18)",
+            }}
+          />
+          <span
+            className="absolute rounded-full bg-white"
+            style={{
+              left: centerX - motif * 0.14,
+              top: centerY - motif * 0.14,
+              width: motif * 0.28,
+              height: motif * 0.28,
+              boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.15)",
+            }}
+          />
+        </>
+      )}
+
+      {visual.design === "database" && (
+        <>
+          {/* Drum body: horizontal shade reads as a cylinder */}
+          <span
+            className="absolute"
+            style={{
+              left: centerX - motif / 2,
+              top: centerY - motif * 0.5 + motif * 0.17,
+              width: motif,
+              height: motif * 0.62,
+              background: `linear-gradient(90deg, color-mix(in srgb, ${visual.color} 72%, black), color-mix(in srgb, ${visual.color} 52%, white) 42%, color-mix(in srgb, ${visual.color} 72%, black))`,
+            }}
+          />
+          {[0, 1, 2].map((index) => (
+            <span
+              key={index}
+              className="absolute rounded-[50%]"
+              style={{
+                left: centerX - motif / 2,
+                top: centerY - motif * 0.5 + index * motif * 0.31,
+                width: motif,
+                height: motif * 0.34,
+                background:
+                  index === 0
+                    ? `linear-gradient(180deg, color-mix(in srgb, ${visual.color} 38%, white), ${visual.color})`
+                    : `linear-gradient(180deg, ${visual.color}, color-mix(in srgb, ${visual.color} 74%, black))`,
+                boxShadow:
+                  index === 0
+                    ? "inset 0 -1px 0 rgba(0,0,0,0.2), inset 0 1px 1px rgba(255,255,255,0.5)"
+                    : "inset 0 1px 0 rgba(255,255,255,0.45)",
+              }}
+            />
+          ))}
+        </>
+      )}
+
+      {visual.design === "key" && (
+        <>
+          <span
+            className="absolute rounded-full"
+            style={{
+              left: centerX - motif * 0.26,
+              top: centerY - motif * 0.6,
+              width: motif * 0.52,
+              height: motif * 0.52,
+              background: visual.color,
+            }}
+          />
+          <span
+            className="absolute rounded-full bg-white"
+            style={{
+              left: centerX - motif * 0.12,
+              top: centerY - motif * 0.46,
+              width: motif * 0.24,
+              height: motif * 0.24,
+            }}
+          />
+          <span
+            className="absolute"
+            style={{
+              left: centerX - motif * 0.06,
+              top: centerY - motif * 0.2,
+              width: motif * 0.12,
+              height: motif * 0.72,
+              background: visual.color,
+            }}
+          />
+          <span
+            className="absolute"
+            style={{
+              left: centerX + motif * 0.06,
+              top: centerY + motif * 0.14,
+              width: motif * 0.22,
+              height: motif * 0.11,
+              background: visual.color,
+            }}
+          />
+          <span
+            className="absolute"
+            style={{
+              left: centerX + motif * 0.06,
+              top: centerY + motif * 0.36,
+              width: motif * 0.16,
+              height: motif * 0.11,
+              background: visual.color,
+            }}
+          />
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Documents the shell has an icon for still use the app's own page family:
+ * Word, PDF, WinRAR and friends each draw a different shape, and a folder
+ * mixing them looks assembled from three design systems. Executables and
+ * shortcuts keep their real icon - that is the app's identity, like macOS.
+ */
+const FORCE_GENERATED_ICON = new Set([
+  // 7-Zip's shell icon is a low-res bitmap; the SF archive box reads better.
+  "7z",
+  ...([
+    "doc", "docx", "docm", "dotx", "rtf", "odt",
+    "xls", "xlsx", "xlsm", "csv", "ods",
+    "ppt", "pptx", "pptm", "ppsx", "odp",
+    "pdf", "epub", "mobi", "azw", "azw3", "fb2", "djvu",
+    "zip", "rar",
+  ] as string[]).filter((ext) => ext in extVisuals || ext in moreExtVisuals),
+]);
 
 /**
  * Shell icons arrive after navigation, so the generated icon crossfades out
@@ -1210,16 +1622,35 @@ export function FileIcon({
   /** Selected entries sit on an accent fill, so the folder goes white. */
   selected?: boolean;
 }) {
+  const locationIcon = useLocationIcon(
+    entry.path,
+    entry.kind === "directory",
+  );
+  const folderContent = useFolderHasContent(
+    entry.path,
+    entry.kind === "directory",
+  );
+
   if (entry.kind === "directory") {
+    if (locationIcon) {
+      return (
+        <locationIcon.Icon
+          size={size}
+          aria-hidden="true"
+          className={clsx(
+            "shrink-0",
+            selected ? "text-white" : locationIcon.tint,
+            className,
+          )}
+        />
+      );
+    }
     return (
-      <SFFolderFill
+      <FolderIcon
         size={size}
-        aria-hidden="true"
-        className={clsx(
-          "shrink-0",
-          selected ? "text-white" : "text-[var(--folder-tint)]",
-          className,
-        )}
+        selected={selected}
+        hasContent={folderContent !== false}
+        className={className}
       />
     );
   }
@@ -1230,17 +1661,24 @@ export function FileIcon({
       <BrandIcon visual={visual} size={size} className={className} />
     ) : visual.kind === "glyph" ? (
       <GlyphIcon visual={visual} size={size} className={className} />
+    ) : visual.kind === "archive" ? (
+      <ArchiveIcon visual={visual} size={size} className={className} />
+    ) : visual.kind === "emblem" ? (
+      <EmblemIcon visual={visual} size={size} className={className} />
     ) : (
       <PageIcon visual={visual} size={size} className={className} />
     );
 
-  if (shellIcon && !FORCE_GENERATED_ICON.has(entry.ext)) {
-    return <ShellIcon src={shellIcon} size={size} fallback={base} />;
-  }
+  const shell =
+    shellIcon && !FORCE_GENERATED_ICON.has(entry.ext)
+      ? <ShellIcon src={shellIcon} size={size} fallback={base} />
+      : null;
 
+  // A real preview beats the shell's type icon, which is only the fallback:
+  // PDF, EPUB and Office documents are in both lists.
   if (thumbnailUrl) {
-    return <Thumbnail url={thumbnailUrl} size={size} fallback={base} />;
+    return <Thumbnail url={thumbnailUrl} size={size} fallback={shell ?? base} />;
   }
 
-  return base;
+  return shell ?? base;
 }

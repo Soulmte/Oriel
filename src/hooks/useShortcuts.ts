@@ -3,6 +3,12 @@ import type { EntryDto } from "@oriel/shared";
 import { useExplorer } from "../store/explorer";
 import { EDIT_PATH_EVENT } from "../lib/pathEvents";
 import { openWindowAt } from "../lib/window";
+import {
+  comboFromEvent,
+  comboWithoutShift,
+  effectiveShortcuts,
+  shortcutDef,
+} from "../lib/shortcuts";
 
 /** Finder-style type-ahead: printable keys accumulate for a moment. */
 let typeAheadBuffer = "";
@@ -41,7 +47,6 @@ export function useShortcuts() {
         return;
       }
 
-      const key = event.key.toLowerCase();
       const ctrl = event.ctrlKey || event.metaKey;
 
       // Space is the Quick Look toggle; never let an IME's composition event
@@ -66,7 +71,27 @@ export function useShortcuts() {
       // overlay straight back closed.
       if (state.quickLookOpen && event.defaultPrevented) return;
 
-      if (ctrl && event.key === ",") {
+      // Registry lookup: defaults merged with the user's rebinds.
+      const combo = comboFromEvent(event);
+      const bindings = effectiveShortcuts(state.shortcutOverrides);
+      const exactBinding = combo
+        ? Object.values(bindings).includes(combo)
+        : false;
+      const hit = (id: string): boolean => {
+        if (!combo) return false;
+        const def = shortcutDef(id);
+        const candidates = [
+          ...(bindings[id] ? [bindings[id]] : []),
+          ...(def?.aliases ?? []),
+        ];
+        if (candidates.includes(combo)) return true;
+        // Shift is often a variant of the same action (permanent delete,
+        // reverse tab switch), but an explicit Shift binding wins over it.
+        if (!event.shiftKey || exactBinding) return false;
+        return candidates.includes(comboWithoutShift(combo));
+      };
+
+      if (hit("settings")) {
         event.preventDefault();
         state.openSettings();
         return;
@@ -129,22 +154,23 @@ export function useShortcuts() {
       // focused pane handle the key; only global actions above still apply.
       if (state.layout !== "1") return;
 
-      if (ctrl && key === "n" && !event.shiftKey) {
+      if (hit("new-window")) {
+        if (event.shiftKey) return;
         event.preventDefault();
         if (state.path) void openWindowAt(state.path);
         return;
       }
-      if (ctrl && key === "t") {
+      if (hit("new-tab")) {
         event.preventDefault();
         void state.openTab();
         return;
       }
-      if (ctrl && key === "w") {
+      if (hit("close-tab")) {
         event.preventDefault();
         state.closeTab(state.activeTabId);
         return;
       }
-      if (ctrl && event.key === "Tab") {
+      if (hit("switch-tab")) {
         event.preventDefault();
         const { tabs, activeTabId } = state;
         if (tabs.length < 2) return;
@@ -155,7 +181,7 @@ export function useShortcuts() {
         return;
       }
 
-      if (ctrl && key === "f") {
+      if (hit("search")) {
         event.preventDefault();
         const input = document.querySelector<HTMLInputElement>("[data-search-input]");
         input?.focus();
@@ -163,7 +189,7 @@ export function useShortcuts() {
         return;
       }
 
-      if (ctrl && key === "i") {
+      if (hit("info")) {
         event.preventDefault();
         const targets =
           state.selected.length > 0
@@ -177,13 +203,13 @@ export function useShortcuts() {
         return;
       }
 
-      if (ctrl && event.key === "1") {
+      if (hit("grid-view")) {
         event.preventDefault();
         state.setView("grid");
         return;
       }
 
-      if (ctrl && event.key === "2") {
+      if (hit("list-view")) {
         event.preventDefault();
         state.setView("list");
         return;
@@ -219,7 +245,7 @@ export function useShortcuts() {
         return;
       }
 
-      if (event.code === "Space" || event.key === " ") {
+      if (hit("quick-look")) {
         if (event.repeat) return;
         if (state.quickLookOpen) {
           event.preventDefault();
@@ -249,88 +275,69 @@ export function useShortcuts() {
         return;
       }
 
-      if (ctrl && event.shiftKey && key === "n") {
+      if (hit("new-folder")) {
         event.preventDefault();
         state.openDialog({ kind: "new-folder" });
         return;
       }
 
-      if (ctrl && key === "a") {
+      if (hit("select-all")) {
         event.preventDefault();
         state.selectAll();
         return;
       }
-      if (ctrl && key === "c") {
+      if (hit("copy")) {
         event.preventDefault();
         state.copySelection("copy");
         return;
       }
-      if (ctrl && key === "x") {
+      if (hit("cut")) {
         event.preventDefault();
         state.copySelection("cut");
         return;
       }
-      if (ctrl && key === "v") {
+      if (hit("paste")) {
         event.preventDefault();
         void state.paste();
         return;
       }
-      if (ctrl && key === "r") {
-        event.preventDefault();
-        state.reload();
-        return;
-      }
-      if (ctrl && key === "h") {
+      if (hit("hidden")) {
         event.preventDefault();
         state.toggleHidden();
         return;
       }
-      if (ctrl && event.key === "[") {
+      if (hit("back")) {
         event.preventDefault();
         state.goBack();
         return;
       }
-      if (ctrl && event.key === "]") {
+      if (hit("forward")) {
         event.preventDefault();
         state.goForward();
         return;
       }
-      if (ctrl && key === "l") {
+      if (hit("edit-path")) {
         event.preventDefault();
         window.dispatchEvent(new Event(EDIT_PATH_EVENT));
         return;
       }
-      if (ctrl && event.shiftKey && key === "g") {
+      if (hit("go-to-folder")) {
         event.preventDefault();
         window.dispatchEvent(new Event(EDIT_PATH_EVENT));
         return;
       }
-      if (ctrl && key === "o") {
-        const entry = findEntry(state.selected[0]);
-        if (entry) {
-          event.preventDefault();
-          void state.openEntry(entry);
-        }
-        return;
-      }
-      if (ctrl && key === "d") {
+      if (hit("duplicate")) {
         event.preventDefault();
         void state.duplicateSelection();
         return;
       }
-      if (ctrl && key === "y") {
-        event.preventDefault();
-        if (state.quickLookOpen) state.setQuickLookOpen(false);
-        else if (state.selected.length > 0) state.setQuickLookOpen(true);
-        return;
-      }
-      if (ctrl && key === "z") {
+      if (hit("undo")) {
         event.preventDefault();
         void state.undo();
         return;
       }
 
-      if (event.key === "F2") {
+      if (hit("rename")) {
         if (state.selected.length > 1) {
           event.preventDefault();
           state.openDialog({ kind: "batch-rename", paths: [...state.selected] });
@@ -344,13 +351,13 @@ export function useShortcuts() {
         return;
       }
 
-      if (event.key === "F5") {
+      if (hit("reload")) {
         event.preventDefault();
         state.reload();
         return;
       }
 
-      if (event.key === "Delete") {
+      if (hit("delete")) {
         if (state.selected.length > 0) {
           event.preventDefault();
           void state.removePaths(state.selected, event.shiftKey);
@@ -358,7 +365,7 @@ export function useShortcuts() {
         return;
       }
 
-      if (event.key === "Enter") {
+      if (hit("open")) {
         const entry = findEntry(state.selected[0]);
         if (entry) {
           event.preventDefault();
@@ -367,7 +374,7 @@ export function useShortcuts() {
         return;
       }
 
-      if (event.key === "Backspace") {
+      if (hit("up")) {
         event.preventDefault();
         // The tag view is a library-wide query; going “up” from the folder
         // behind it would be a surprise. Leave the tag filter instead.

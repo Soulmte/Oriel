@@ -4,7 +4,7 @@
  */
 
 export const APP_NAME = "Oriel";
-export const APP_VERSION = "0.4.2";
+export const APP_VERSION = "0.4.3";
 export const DEFAULT_API_PORT = 8787;
 export const DEFAULT_API_BASE_URL = `http://127.0.0.1:${DEFAULT_API_PORT}`;
 
@@ -33,6 +33,12 @@ export interface EntryDto {
   hidden: boolean;
   readonly: boolean;
   isLink: boolean;
+  /**
+   * Set when the file lives in a cloud sync folder and its data is not fully
+   * local: `cloud` is online-only (recalled on access), `offline` is marked
+   * unavailable by the provider. Absent for ordinary local files.
+   */
+  cloud?: "cloud" | "offline";
 }
 
 export interface ListResponse {
@@ -52,6 +58,55 @@ export interface DriveDto {
   free: number;
   used: number;
   kind: DriveKind;
+}
+
+/** Physical-disk facts the details sheet shows; absent when WMI cannot answer. */
+export interface DriveHardwareDto {
+  model?: string | null;
+  vendor?: string | null;
+  diskSerial?: string | null;
+  busType?: string | null;
+  partitionStyle?: string | null;
+  health?: string | null;
+  diskSize?: number | null;
+  mediaType?: string | null;
+}
+
+/** One volume plus file-system and hardware fields for the details sheet. */
+export interface DriveDetailsDto extends DriveDto {
+  filesystem: string;
+  volumeSerial: string;
+  maxComponent: number;
+  hardware?: DriveHardwareDto | null;
+}
+
+/** One mapped network drive: `Z:` -> `\\server\share`. */
+export interface NetworkConnectionDto {
+  local: string;
+  remote: string;
+}
+
+/** One row of the network neighbourhood tree. */
+export interface NetworkNodeDto {
+  name: string;
+  remote: string;
+  /** `container` can be expanded further, `share` is connectable. */
+  kind: "container" | "share";
+  children: NetworkNodeDto[];
+}
+
+export interface NetworkBrowseDto {
+  nodes: NetworkNodeDto[];
+  /** True when the walk hit its depth or node budget. */
+  truncated: boolean;
+}
+
+/** A phone, camera or media player attached over MTP. */
+export interface PortableDeviceDto {
+  id: string;
+  name: string;
+  manufacturer: string;
+  description: string;
 }
 
 export interface SpecialFolderDto {
@@ -114,6 +169,7 @@ export interface FileInfoDto {
   atimeMs?: number;
   readonly: boolean;
   isLink: boolean;
+  cloud?: "cloud" | "offline";
   image?: { width: number; height: number; format?: string };
   pdf?: { pages: number };
 }

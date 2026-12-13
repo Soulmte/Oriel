@@ -7,6 +7,7 @@ description = "Native file-system, search, icon and port primitives for Oriel"
 [dependencies]
 serde.workspace = true
 windows.workspace = true
+flate2 = "1"
 png = "0.17"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp", "webp", "tiff"] }

@@ -56,6 +56,11 @@ pub struct SizesBody {
 }
 
 #[derive(Debug, Deserialize, Default)]
+pub struct FolderStateBody {
+    pub paths: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, Default)]
 pub struct IndexBuildBody {
     pub root: Option<String>,
     pub all: Option<bool>,
@@ -262,6 +267,28 @@ pub async fn icons(Json(body): Json<IconsBody>) -> ApiResult<Json<Value>> {
     }
     let map = blocking(move || oriel_core::icons::icons(&normalized, size)).await?;
     Ok(Json(json!({ "icons": map })))
+}
+
+/// Whether each folder holds anything, so the grid can draw empty folders
+/// differently. One batch call for every folder on screen.
+pub async fn folder_state(Json(body): Json<FolderStateBody>) -> ApiResult<Json<Value>> {
+    let mut normalized: Vec<String> = Vec::new();
+    for value in body.paths.unwrap_or_default().into_iter().take(256) {
+        if let Ok(path) = paths::normalize(&value) {
+            normalized.push(path);
+        }
+    }
+    let folders = blocking(move || {
+        let mut map = serde_json::Map::new();
+        for path in normalized {
+            if entry::exists(&path) {
+                map.insert(path.clone(), Value::Bool(entry::has_children(&path)));
+            }
+        }
+        map
+    })
+    .await?;
+    Ok(Json(json!({ "folders": folders })))
 }
 
 pub async fn search(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {

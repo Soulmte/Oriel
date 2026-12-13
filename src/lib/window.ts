@@ -78,6 +78,18 @@ export async function closeWindow(): Promise<void> {
   await (await currentWindow()).close();
 }
 
+/**
+ * Starts a native window drag. A maximized frame has to be restored first:
+ * Windows ignores a drag on a maximized window, which is exactly the
+ * "title bar does nothing" case.
+ */
+export async function startWindowDrag(): Promise<void> {
+  if (!isTauri()) return;
+  const window = await currentWindow();
+  if (await window.isMaximized()) await window.unmaximize();
+  await window.startDragging();
+}
+
 export async function isMaximized(): Promise<boolean> {
   if (!isTauri()) return false;
   return (await currentWindow()).isMaximized();

@@ -1,4 +1,6 @@
 use std::convert::Infallible;
+use std::os::windows::process::CommandExt;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,9 +13,27 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use oriel_core::cleanup::CleanupEvent;
-use oriel_core::{apps, cleanup, drives, fonts, locks, ports, processes, special, system};
+use oriel_core::{apps, cleanup, devices, drives, eject, fonts, locks, network, ports, processes, special, system};
 
 use crate::{ApiResult, AppState, CoreError};
+
+#[derive(Deserialize)]
+pub struct DrivesQuery {
+    #[serde(default)]
+    #[allow(dead_code)]
+    refresh: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct DrivePathQuery {
+    path: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct DriveLabelBody {
+    path: Option<String>,
+    label: Option<String>,
+}
 
 #[derive(Deserialize)]
 pub struct PortsQuery {
@@ -29,6 +49,26 @@ pub struct KillBody {
 
 #[derive(Deserialize)]
 pub struct LocksQuery {
+    path: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct NetworkConnectBody {
+    remote: Option<String>,
+    local: Option<String>,
+    username: Option<String>,
+    password: Option<String>,
+    persist: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct NetworkDisconnectBody {
+    local: Option<String>,
+    force: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct EjectBody {
     path: Option<String>,
 }
 
@@ -89,8 +129,9 @@ pub async fn info(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!(info))
 }
 
-pub async fn drives() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(|| drives::list(false))
+pub async fn drives(Query(query): Query<DrivesQuery>) -> ApiResult<Json<Value>> {
+    let force = query.refresh.is_some();
+    let list = tokio::task::spawn_blocking(move || drives::list(force))
         .await
         .map_err(|error| CoreError::internal(error.to_string()))?;
     Ok(Json(json!(list)))
@@ -101,6 +142,166 @@ pub async fn special() -> ApiResult<Json<Value>> {
         .await
         .map_err(|error| CoreError::internal(error.to_string()))?;
     Ok(Json(json!(list)))
+}
+
+/// Ejects the media of a removable drive (the Explorer “弹出” action).
+pub async fn eject_drive(Json(body): Json<EjectBody>) -> ApiResult<Json<Value>> {
+    let path = body.path.unwrap_or_default();
+    tokio::task::spawn_blocking(move || eject::eject(&path))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Physical identity of a volume, queried only when the details sheet opens.
+/// PowerShell is the portable way to reach the Storage module; a failure only
+/// hides this section, the basic volume facts still render.
+fn hardware_info(drive: &drives::Drive) -> Option<Value> {
+    if drive.kind != "fixed" && drive.kind != "removable" {
+        return None;
+    }
+    let bytes = drive.path.as_bytes();
+    if bytes.len() < 2 || bytes[1] != b':' || !bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let letter = bytes[0] as char;
+    let script = format!(
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; \
+         $part=Get-Partition -DriveLetter {letter} -ErrorAction SilentlyContinue; \
+         if ($part) {{ \
+           $disk=$part | Get-Disk; \
+           $pd=$disk | Get-PhysicalDisk -ErrorAction SilentlyContinue; \
+           [pscustomobject]@{{ \
+             model=$disk.FriendlyName; \
+             vendor=$(if ($pd) {{ $pd.Manufacturer }} else {{ $null }}); \
+             diskSerial=$disk.SerialNumber; \
+             busType=$disk.BusType; \
+             partitionStyle=$disk.PartitionStyle; \
+             health=$disk.HealthStatus; \
+             diskSize=$disk.Size; \
+             mediaType=$(if ($pd) {{ $pd.MediaType }} else {{ $null }}) \
+           }} | ConvertTo-Json -Compress \
+         }}"
+    );
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
+        .creation_flags(0x0800_0000)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    serde_json::from_str(text).ok()
+}
+
+pub async fn drive_details(Query(query): Query<DrivePathQuery>) -> ApiResult<Json<Value>> {
+    let path = query.path.unwrap_or_default();
+    let (details, hardware) = tokio::task::spawn_blocking(move || {
+        let details = drives::details(&path)?;
+        let hardware = hardware_info(&details.drive);
+        Ok::<_, CoreError>((details, hardware))
+    })
+    .await
+    .map_err(|error| CoreError::internal(error.to_string()))??;
+
+    let mut value = json!(details);
+    if let (Some(object), Some(hardware)) = (value.as_object_mut(), hardware) {
+        object.insert("hardware".to_string(), hardware);
+    }
+    Ok(Json(value))
+}
+
+/// Renames a volume label. Same privilege rules as `label C: 名称` in cmd.
+pub async fn rename_drive(Json(body): Json<DriveLabelBody>) -> ApiResult<Json<Value>> {
+    let path = body.path.unwrap_or_default();
+    let label = body.label.unwrap_or_default();
+    tokio::task::spawn_blocking(move || drives::set_label(&path, &label))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Active mapped network drives.
+pub async fn network_list() -> ApiResult<Json<Value>> {
+    let list = tokio::task::spawn_blocking(network::connections)
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))?;
+    Ok(Json(json!(list)))
+}
+
+/// The network neighbourhood, walked with a depth and node budget. A dead
+/// server can block a WNet call for minutes, so the request gets a deadline
+/// even though the enumeration thread itself cannot be interrupted.
+pub async fn network_browse() -> ApiResult<Json<Value>> {
+    let tree = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        tokio::task::spawn_blocking(network::browse),
+    )
+    .await
+    .map_err(|_| CoreError::new(504, "TIMEOUT", "网络浏览超时，请检查网络连接"))?
+    .map_err(|error| CoreError::internal(error.to_string()))?;
+    Ok(Json(json!(tree)))
+}
+
+pub async fn network_connect(Json(body): Json<NetworkConnectBody>) -> ApiResult<Json<Value>> {
+    let remote = body.remote.unwrap_or_default();
+    let local = body.local;
+    let username = body.username;
+    let password = body.password;
+    let persist = body.persist.unwrap_or(false);
+    let connection = tokio::time::timeout(
+        std::time::Duration::from_secs(45),
+        tokio::task::spawn_blocking(move || {
+            network::connect(
+                &remote,
+                local.as_deref(),
+                username.as_deref(),
+                password.as_deref(),
+                persist,
+            )
+        }),
+    )
+    .await
+    .map_err(|_| CoreError::new(504, "TIMEOUT", "连接服务器超时，请检查地址和网络"))?
+    .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!(connection)))
+}
+
+pub async fn network_disconnect(Json(body): Json<NetworkDisconnectBody>) -> ApiResult<Json<Value>> {
+    let local = body.local.unwrap_or_default();
+    let force = body.force.unwrap_or(false);
+    tokio::task::spawn_blocking(move || network::disconnect(&local, force))
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Attached MTP phones and cameras.
+pub async fn portable_devices() -> ApiResult<Json<Value>> {
+    let list = tokio::task::spawn_blocking(devices::list)
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))?;
+    Ok(Json(json!(list)))
+}
+
+/// Hands the user to This PC: MTP contents are browsed by the Windows shell.
+pub async fn portable_devices_open() -> ApiResult<Json<Value>> {
+    tokio::task::spawn_blocking(devices::open_in_shell)
+        .await
+        .map_err(|error| CoreError::internal(error.to_string()))??;
+    Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn fonts() -> ApiResult<Json<Value>> {

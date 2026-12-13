@@ -24,6 +24,11 @@ export interface AppearancePrefs {
   /** Show `report.docx` instead of `report` in the grid and list. */
   showExtensions: boolean;
   density: ListDensity;
+  /** Continuous view metrics; the presets below are shortcuts for these. */
+  gridIconSize: number;
+  listRowHeight: number;
+  galleryItemWidth: number;
+  columnWidth: number;
   glass: GlassLevel;
   fontFamily: FontFamilyKey;
   /** Font family used when `fontFamily === "custom"` (e.g. "微软雅黑"). */
@@ -41,6 +46,10 @@ export const DEFAULT_APPEARANCE: AppearancePrefs = {
   gridSize: "md",
   showExtensions: true,
   density: "comfortable",
+  gridIconSize: 52,
+  listRowHeight: 30,
+  galleryItemWidth: 108,
+  columnWidth: 232,
   glass: "normal",
   fontFamily: "system",
   customFont: "",
@@ -55,9 +64,24 @@ export const DENSITY_LABELS: Record<ListDensity, string> = {
 /** List row height per density; the virtualizer uses this number. */
 export const DENSITY_ROW_HEIGHT: Record<ListDensity, number> = {
   compact: 24,
-  comfortable: 28,
-  spacious: 34,
+  comfortable: 30,
+  spacious: 38,
 };
+
+/** Continuous ranges for the view-size controls (Ctrl + wheel / sliders). */
+export const GRID_ICON_RANGE = { min: 32, max: 88, step: 4 } as const;
+export const LIST_ROW_RANGE = { min: 22, max: 48, step: 2 } as const;
+export const GALLERY_ITEM_RANGE = { min: 88, max: 168, step: 8 } as const;
+export const COLUMN_WIDTH_RANGE = { min: 180, max: 360, step: 8 } as const;
+
+/** Clamp a measured value to a range; safe for bad persisted data. */
+export function clampMetric(
+  value: number,
+  range: { min: number; max: number },
+): number {
+  if (!Number.isFinite(value)) return range.min;
+  return Math.min(range.max, Math.max(range.min, value));
+}
 
 export const GLASS_LABELS: Record<GlassLevel, string> = {
   off: "关闭",
@@ -189,10 +213,53 @@ export const GRID_METRICS: Record<
   GridSize,
   { itemWidth: number; itemHeight: number; iconSize: number; labelWidth: number }
 > = {
-  sm: { itemWidth: 88, itemHeight: 86, iconSize: 40, labelWidth: 82 },
-  md: { itemWidth: 104, itemHeight: 100, iconSize: 52, labelWidth: 96 },
-  lg: { itemWidth: 128, itemHeight: 124, iconSize: 68, labelWidth: 118 },
+  sm: { itemWidth: 88, itemHeight: 98, iconSize: 40, labelWidth: 82 },
+  md: { itemWidth: 104, itemHeight: 112, iconSize: 52, labelWidth: 96 },
+  lg: { itemWidth: 128, itemHeight: 130, iconSize: 68, labelWidth: 118 },
 };
+
+/** Metrics for a continuous icon size, matching the preset proportions. */
+export function gridMetricsFor(iconSize: number): {
+  itemWidth: number;
+  itemHeight: number;
+  iconSize: number;
+  labelWidth: number;
+} {
+  const icon = clampMetric(iconSize, GRID_ICON_RANGE);
+  return {
+    iconSize: icon,
+    itemWidth: Math.round(icon * 2),
+    itemHeight: icon + 60,
+    labelWidth: Math.round(icon * 1.85),
+  };
+}
+
+/** Nearest preset for the segmented controls when a slider/wheel moved. */
+export function nearestGridPreset(iconSize: number): GridSize {
+  let best: GridSize = "md";
+  let distance = Infinity;
+  for (const key of ["sm", "md", "lg"] as const) {
+    const next = Math.abs(GRID_METRICS[key].iconSize - iconSize);
+    if (next < distance) {
+      distance = next;
+      best = key;
+    }
+  }
+  return best;
+}
+
+export function nearestDensity(rowHeight: number): ListDensity {
+  let best: ListDensity = "comfortable";
+  let distance = Infinity;
+  for (const key of ["compact", "comfortable", "spacious"] as const) {
+    const next = Math.abs(DENSITY_ROW_HEIGHT[key] - rowHeight);
+    if (next < distance) {
+      distance = next;
+      best = key;
+    }
+  }
+  return best;
+}
 
 export const GRID_SIZE_LABELS: Record<GridSize, string> = {
   sm: "小",
@@ -222,6 +289,31 @@ export function readAppearance(): AppearancePrefs {
       parsed.density === "compact" || parsed.density === "spacious"
         ? parsed.density
         : DEFAULT_APPEARANCE.density;
+    const gridIconSize = clampMetric(
+      typeof parsed.gridIconSize === "number" && Number.isFinite(parsed.gridIconSize)
+        ? parsed.gridIconSize
+        : GRID_METRICS[gridSize].iconSize,
+      GRID_ICON_RANGE,
+    );
+    const listRowHeight = clampMetric(
+      typeof parsed.listRowHeight === "number" && Number.isFinite(parsed.listRowHeight)
+        ? parsed.listRowHeight
+        : DENSITY_ROW_HEIGHT[density],
+      LIST_ROW_RANGE,
+    );
+    const galleryItemWidth = clampMetric(
+      typeof parsed.galleryItemWidth === "number" &&
+        Number.isFinite(parsed.galleryItemWidth)
+        ? parsed.galleryItemWidth
+        : DEFAULT_APPEARANCE.galleryItemWidth,
+      GALLERY_ITEM_RANGE,
+    );
+    const columnWidth = clampMetric(
+      typeof parsed.columnWidth === "number" && Number.isFinite(parsed.columnWidth)
+        ? parsed.columnWidth
+        : DEFAULT_APPEARANCE.columnWidth,
+      COLUMN_WIDTH_RANGE,
+    );
     const glass =
       parsed.glass === "off" || parsed.glass === "strong"
         ? parsed.glass
@@ -246,6 +338,10 @@ export function readAppearance(): AppearancePrefs {
           : "",
       gridSize,
       density,
+      gridIconSize,
+      listRowHeight,
+      galleryItemWidth,
+      columnWidth,
       glass,
       fontFamily,
       // Older builds stored a full stack; keep just the family name.

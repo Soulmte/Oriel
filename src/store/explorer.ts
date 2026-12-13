@@ -16,6 +16,7 @@ import type {
   TaskProgressDto,
   TransferKind,
   ViewMode,
+  PortableDeviceDto,
 } from "@oriel/shared";
 import { api, ApiRequestError, errorMessage, waitForService } from "../lib/api";
 import {
@@ -58,7 +59,15 @@ import {
   startsWithPath,
 } from "../lib/format";
 import type { GroupKey } from "../lib/grouping";
-import { DEFAULT_APPEARANCE, readAppearance, writeAppearance } from "../lib/appearance";
+import {
+  DENSITY_ROW_HEIGHT,
+  DEFAULT_APPEARANCE,
+  GRID_METRICS,
+  nearestDensity,
+  nearestGridPreset,
+  readAppearance,
+  writeAppearance,
+} from "../lib/appearance";
 import {
   buildArchivePath,
   isArchivePath,
@@ -71,7 +80,16 @@ import {
   resetFolderViews,
   scheduleFolderViewsFlush,
 } from "../lib/folderViews";
-import type { AppearancePrefs } from "../lib/appearance";
+import {
+  newSavedSearchId,
+  readSavedSearches,
+  writeSavedSearches,
+} from "../lib/savedSearches";
+import type { SavedSearch } from "../lib/savedSearches";
+import { readShortcutOverrides, writeShortcutOverrides } from "../lib/shortcuts";
+import type { ShortcutOverrides } from "../lib/shortcuts";
+import { forgetFolderStates } from "../hooks/useFolderState";
+import type { AppearancePrefs, GridSize, ListDensity } from "../lib/appearance";
 import { clearFilters, SEARCH_RESULT_LIMIT } from "../lib/searchQuery";
 import {
   composeSearchQuery,
@@ -118,6 +136,7 @@ export type DialogState =
       template?: "docx" | "xlsx" | "pptx";
     }
   | { kind: "rename"; entry: EntryDto }
+  | { kind: "save-search"; id?: string; suggested: string }
   | { kind: "batch-rename"; paths: string[] }
   | { kind: "error"; message: string }
   | { kind: "confirm-remove"; paths: string[]; permanent: boolean }
@@ -245,7 +264,16 @@ interface ExplorerState {
   ready: boolean;
   system: SystemInfoDto | null;
   drives: DriveDto[];
-  loadDrives: () => Promise<void>;
+  /** Phones and cameras currently attached over MTP. */
+  devices: PortableDeviceDto[];
+  /** `force` bypasses the server cache; used by the hot-plug poll. */
+  loadDrives: (force?: boolean) => Promise<void>;
+  /** Ejects removable media; fails while another program holds the volume. */
+  ejectDrive: (path: string) => Promise<void>;
+  /** Drops a mapped network drive letter. */
+  disconnectDrive: (local: string) => Promise<void>;
+  /** Hands a portable device over to Explorer (MTP is shell-owned). */
+  openDeviceLocation: () => Promise<void>;
   specials: SpecialFolderDto[];
 
   path: string;
@@ -466,6 +494,8 @@ interface ExplorerState {
   };
   /** Folders opened recently, newest first; shown on the start page. */
   recentFolders: string[];
+  /** Files opened through Oriel recently, newest first; shown on the start page. */
+  recentFiles: EntryDto[];
   openHome: () => void;
   openRecycle: () => Promise<void>;
   closeRecycle: () => void;
@@ -496,6 +526,17 @@ interface ExplorerState {
   searchScanCapped: boolean;
   /** The result list hit its size cap, or path matches overflowed. */
   searchLimitReached: boolean;
+
+  /** Locally stored searches ("smart folders") replayed from the sidebar. */
+  savedSearches: SavedSearch[];
+  /** Saves the current search; an existing name is replaced. */
+  saveSearch: (name: string) => boolean;
+  renameSavedSearch: (id: string, name: string) => void;
+  removeSavedSearch: (id: string) => void;
+  /** Applies a saved search's scope, filters and text and starts it. */
+  runSavedSearch: (id: string) => void;
+  /** Starts a library-wide search from the start page. */
+  openSearch: (text: string, filters: SearchFilters, scope?: SearchScope) => void;
 
   clipboard: ClipboardState | null;
   shellIcons: Record<string, string>;
@@ -554,6 +595,12 @@ interface ExplorerState {
     value: AppearancePrefs[K],
   ) => void;
   resetAppearance: () => void;
+
+  /** Rebinding overrides, id -> combo; defaults live in lib/shortcuts.ts. */
+  shortcutOverrides: ShortcutOverrides;
+  setShortcut: (id: string, combo: string) => void;
+  resetShortcut: (id: string) => void;
+  resetAllShortcuts: () => void;
   toggleHidden: () => void;
   setShowHidden: (value: boolean) => void;
   setStartLocation: (value: StartLocation) => void;
@@ -687,6 +734,7 @@ const LAST_PATH_KEY = "oriel:last-path";
 /** Tab paths only: history and selection are rebuilt when the session starts. */
 export const TABS_KEY = "oriel:tabs";
 const RECENT_KEY = "oriel:recent-folders";
+const RECENT_FILES_KEY = "oriel:recent-files";
 const FAVORITES_KEY = "oriel:sidebar-favorite-folders";
 const TAGS_KEY = "oriel:tag-assignments";
 const TAG_DEFS_KEY = "oriel:tag-definitions";
@@ -700,6 +748,30 @@ function readRecentFolders(): string[] {
     return parsed
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+/** Recently opened files for the start page; treated as a best-effort cache. */
+function readRecentFiles(): EntryDto[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is EntryDto => {
+        if (!item || typeof item !== "object") return false;
+        const value = item as Partial<EntryDto>;
+        return (
+          typeof value.path === "string" &&
+          value.path.length > 0 &&
+          typeof value.name === "string" &&
+          value.kind === "file"
+        );
+      })
+      .slice(0, 8);
   } catch {
     return [];
   }
@@ -1070,6 +1142,8 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined;
 let searchSource: EventSource | null = null;
 /** Monotonic token: only the newest search may write its results. */
 let searchSeq = 0;
+/** Drops out-of-order drive refreshes (a dead device can answer slowly). */
+let drivesSeq = 0;
 /** Periodic reachability probe; started once by `init`. */
 let healthTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -1361,6 +1435,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   ready: false,
   system: null,
   drives: [],
+  devices: [],
   specials: [],
 
   path: "",
@@ -1389,6 +1464,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   sortDir: readString(PREF.sortDir, "asc", ["asc", "desc"]),
   groupKey: readString(PREF.group, "none", ["none", "name", "kind", "date", "size"]),
   appearance: readAppearance(),
+  shortcutOverrides: readShortcutOverrides(),
   layoutEpoch: 0,
   pendingScrollTop: null,
   showHidden: readBoolean(PREF.showHidden, false),
@@ -1416,11 +1492,13 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   recycle: { items: [], total: 0, loading: false, skippedDrives: [] },
   recentFolders: readRecentFolders(),
+  recentFiles: readRecentFiles(),
 
   query: "",
   searchText: "",
   searchFilters: EMPTY_SEARCH_FILTERS,
   searchScope: readSearchScope(),
+  savedSearches: readSavedSearches(),
   results: null,
   searching: false,
   searchScanned: 0,
@@ -1543,6 +1621,9 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   },
 
   async navigate(target, options = {}) {
+    // A drive root can arrive as "D:" from a shell hand-off or a stored
+    // favourite; the service only accepts "D:\" as an absolute path.
+    if (/^[a-zA-Z]:$/.test(target)) target = `${target}\\`;
     const historyMode = options.history ?? "push";
     const seq = (navSeq += 1);
     closeSearchStream();
@@ -1693,7 +1774,11 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
         error instanceof ApiRequestError && error.code === "NETWORK_ERROR";
       set({
         loading: false,
-        error: errorMessage(error),
+        // In dev, name the target: "路径必须是绝对路径" alone does not say
+        // which caller passed it.
+        error: import.meta.env.DEV
+          ? `${errorMessage(error)}（${target}）`
+          : errorMessage(error),
         ...(offline ? { online: false } : {}),
       });
     }
@@ -2011,6 +2096,8 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     // Sizes are measured lazily and cached for the session; an explicit
     // refresh has to forget them.
     set({ folderSizes: {} });
+    // Folder emptiness is cached the same way: a refresh re-probes it.
+    forgetFolderStates();
     // Callers that set a selection right after reloading (create, rename) need
     // the navigation to finish first; `navigate` clears the selection.
     return get().navigate(path, { history: "none" });
@@ -2059,6 +2146,17 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
 
   setAppearance(key, value) {
     const next = { ...get().appearance, [key]: value };
+    // Keep the segmented presets and the continuous metric in sync, whichever
+    // one the user just moved.
+    if (key === "gridSize") {
+      next.gridIconSize = GRID_METRICS[value as GridSize].iconSize;
+    } else if (key === "gridIconSize") {
+      next.gridSize = nearestGridPreset(value as number);
+    } else if (key === "density") {
+      next.listRowHeight = DENSITY_ROW_HEIGHT[value as ListDensity];
+    } else if (key === "listRowHeight") {
+      next.density = nearestDensity(value as number);
+    }
     set({ appearance: next });
     writeAppearance(next);
   },
@@ -2066,6 +2164,24 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
   resetAppearance() {
     set({ appearance: { ...DEFAULT_APPEARANCE } });
     writeAppearance({ ...DEFAULT_APPEARANCE });
+  },
+
+  setShortcut(id, combo) {
+    const next = { ...get().shortcutOverrides, [id]: combo };
+    set({ shortcutOverrides: next });
+    writeShortcutOverrides(next);
+  },
+
+  resetShortcut(id) {
+    const next = { ...get().shortcutOverrides };
+    delete next[id];
+    set({ shortcutOverrides: next });
+    writeShortcutOverrides(next);
+  },
+
+  resetAllShortcuts() {
+    set({ shortcutOverrides: {} });
+    writeShortcutOverrides({});
   },
 
   setView(view) {
@@ -2598,6 +2714,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     writePreference(PREF.showThumbnails, true);
     writePreference(PREF.listColumns, JSON.stringify(LIST_COLUMNS));
     get().resetAppearance();
+    get().resetAllShortcuts();
     if (get().route === "files") get().reload();
     get().notify("已恢复默认设置");
   },
@@ -2791,11 +2908,49 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     });
   },
 
-  async loadDrives() {
+  async loadDrives(force = false) {
+    const seq = (drivesSeq += 1);
+    const [drives, devices] = await Promise.allSettled([
+      api.drives(force),
+      api.devices(),
+    ]);
+    // A slower older request must not overwrite a newer answer (the removed
+    // USB drive would come back for one poll).
+    if (seq !== drivesSeq) return;
+    // A refresh failure keeps the list we already have.
+    set({
+      ...(drives.status === "fulfilled" ? { drives: drives.value } : {}),
+      ...(devices.status === "fulfilled" ? { devices: devices.value } : {}),
+    });
+  },
+
+  async ejectDrive(path) {
     try {
-      set({ drives: await api.drives() });
-    } catch {
-      // A refresh failure keeps the list we already have.
+      await api.ejectDrive(path);
+      get().notify(`已弹出 ${path.replace(/\\$/, "")}`);
+    } catch (error) {
+      get().notify(errorMessage(error));
+    } finally {
+      await get().loadDrives();
+    }
+  },
+
+  async disconnectDrive(local) {
+    try {
+      await api.networkDisconnect(local);
+      get().notify(`已断开 ${local.replace(/:$/, "")}`);
+    } catch (error) {
+      get().notify(errorMessage(error));
+    } finally {
+      await get().loadDrives();
+    }
+  },
+
+  async openDeviceLocation() {
+    try {
+      await api.openDeviceLocation();
+    } catch (error) {
+      get().notify(errorMessage(error));
     }
   },
 
@@ -3228,6 +3383,20 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     }
     try {
       await api.openPath(entry.path);
+      // The start page shows what was opened lately; a moved or deleted file
+      // simply stops working when clicked, so this needs no invalidation.
+      const recentFiles = [
+        entry,
+        ...get().recentFiles.filter((item) => item.path !== entry.path),
+      ].slice(0, 8);
+      set({ recentFiles });
+      if (!isSecondaryWindow()) {
+        try {
+          localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recentFiles));
+        } catch {
+          // Quota or private mode: keep the in-memory list only.
+        }
+      }
     } catch (error) {
       set({ dialog: { kind: "error", message: errorMessage(error) } });
     }
@@ -3467,6 +3636,101 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
       searchScanCapped: false,
       searchLimitReached: false,
     });
+  },
+
+  saveSearch(name) {
+    const trimmed = name.trim();
+    if (!trimmed) return false;
+    const { searchText, searchFilters, searchScope, savedSearches } = get();
+    const hasFilters =
+      searchFilters.kinds.length > 0 ||
+      searchFilters.date !== null ||
+      searchFilters.size !== null;
+    if (!searchText.trim() && !hasFilters) {
+      get().notify("先输入搜索内容或筛选条件");
+      return false;
+    }
+
+    const existing = savedSearches.find((item) => item.name === trimmed);
+    const item: SavedSearch = {
+      id: existing?.id ?? newSavedSearchId(),
+      name: trimmed,
+      query: searchText,
+      filters: searchFilters,
+      scope: searchScope,
+      createdAt: existing?.createdAt ?? Date.now(),
+    };
+    const next = existing
+      ? savedSearches.map((entry) => (entry.id === existing.id ? item : entry))
+      : [...savedSearches, item];
+    set({ savedSearches: next });
+    writeSavedSearches(next);
+    get().notify(existing ? `已更新搜索「${trimmed}」` : `已保存搜索「${trimmed}」`);
+    return true;
+  },
+
+  renameSavedSearch(id, name) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const next = get().savedSearches.map((item) =>
+      item.id === id ? { ...item, name: trimmed } : item,
+    );
+    set({ savedSearches: next });
+    writeSavedSearches(next);
+  },
+
+  removeSavedSearch(id) {
+    const next = get().savedSearches.filter((item) => item.id !== id);
+    set({ savedSearches: next });
+    writeSavedSearches(next);
+  },
+
+  runSavedSearch(id) {
+    const saved = get().savedSearches.find((item) => item.id === id);
+    if (!saved) return;
+    // Like a tag, a saved search is a library-wide view: leave any tool page
+    // and split layout so the streamed results are actually visible.
+    if (get().layout !== "1") get().setLayout("1");
+    set({
+      route: "files",
+      searchScope: saved.scope,
+      searchFilters: saved.filters,
+      contextMenu: null,
+      dialog: null,
+      tagFilter: [],
+      tagResults: null,
+      tagLoading: false,
+    });
+    try {
+      localStorage.setItem(PREF.searchScope, saved.scope);
+      localStorage.setItem(PREF.searchScopeMigrated, "1");
+    } catch {
+      // Remembering the scope is best effort.
+    }
+    get().setQuery(saved.query);
+  },
+
+  openSearch(text, filters, scope = "all") {
+    // A smart group is a library-wide view: leave any tool page and the split
+    // layout so the streamed results are actually visible.
+    if (get().layout !== "1") get().setLayout("1");
+    set({
+      route: "files",
+      searchScope: scope,
+      searchFilters: filters,
+      contextMenu: null,
+      dialog: null,
+      tagFilter: [],
+      tagResults: null,
+      tagLoading: false,
+    });
+    try {
+      localStorage.setItem(PREF.searchScope, scope);
+      localStorage.setItem(PREF.searchScopeMigrated, "1");
+    } catch {
+      // Remembering the scope is best effort.
+    }
+    get().setQuery(text);
   },
 
   setQuery(text) {
@@ -4546,7 +4810,7 @@ export const useExplorer = create<ExplorerState>()((set, get) => ({
     );
 
     try {
-      const { icons } = await api.icons(missing.map((entry) => entry.path));
+      const { icons } = await api.icons(missing.map((entry) => entry.path), 128);
       const next = { ...get().shellIcons };
       const toCache: CachedShellIcon[] = [];
       let changed = false;

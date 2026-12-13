@@ -27,8 +27,8 @@ import {
   Undo2,
 } from "lucide-react";
 import { SFFolderFillBadgePlus } from "sf-symbols-lib/dualtone";
-import type { MenuItem, QuickAction } from "../PopupMenu";
-import { MENU_SURFACE_CLASS, MenuPreview } from "../PopupMenu";
+import type { MenuItem, QuickAction } from "../shared/PopupMenu";
+import { MENU_SURFACE_CLASS, MenuPreview } from "../shared/PopupMenu";
 import { useExplorer } from "../../store/explorer";
 import { api } from "../../lib/api";
 import {

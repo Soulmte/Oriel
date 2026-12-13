@@ -71,6 +71,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(routes::system::health))
         .route("/api/system/info", get(routes::system::info))
         .route("/api/drives", get(routes::system::drives))
+        .route("/api/drives/details", get(routes::system::drive_details))
+        .route("/api/drives/label", post(routes::system::rename_drive))
+        .route("/api/drives/eject", post(routes::system::eject_drive))
+        .route("/api/network", get(routes::system::network_list))
+        .route("/api/network/browse", get(routes::system::network_browse))
+        .route("/api/network/connect", post(routes::system::network_connect))
+        .route(
+            "/api/network/disconnect",
+            post(routes::system::network_disconnect),
+        )
+        .route("/api/system/devices", get(routes::system::portable_devices))
+        .route(
+            "/api/system/devices/open",
+            post(routes::system::portable_devices_open),
+        )
         .route("/api/special", get(routes::system::special))
         .route("/api/system/fonts", get(routes::system::fonts))
         .route("/api/system/ports", get(routes::system::ports))
@@ -117,6 +132,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/fs/size", get(routes::fs::size))
         .route("/api/fs/sizes", post(routes::fs::sizes))
         .route("/api/fs/icons", post(routes::fs::icons))
+        .route("/api/fs/folder-state", post(routes::fs::folder_state))
         .route("/api/fs/download", get(routes::fs::download))
         .route("/api/fs/media", get(routes::fs::media))
         .route("/api/fs/search", get(routes::fs::search))

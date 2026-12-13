@@ -129,6 +129,8 @@ pub struct FileInfo {
     pub readonly: bool,
     pub is_link: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageInfo>,
 }
 
@@ -153,6 +155,7 @@ pub fn file_info(target: &str) -> Result<FileInfo> {
             .unwrap_or(0),
         readonly: stat.readonly,
         is_link: stat.is_link,
+        cloud: stat.cloud,
         image,
     })
 }

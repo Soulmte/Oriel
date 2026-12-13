@@ -5,14 +5,15 @@ use serde::Serialize;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Storage::FileSystem::{
-    GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
-    GetVolumeInformationW,
+    GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileAttributesW,
+    GetLogicalDrives, GetVolumeInformationW, SetVolumeLabelW,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_READ, KEY_WOW64_64KEY, REG_VALUE_TYPE,
 };
 
+use crate::error::{CoreError, Result};
 use crate::paths::{root_of, wide_path};
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,9 +28,27 @@ pub struct Drive {
     pub kind: &'static str,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveDetails {
+    #[serde(flatten)]
+    pub drive: Drive,
+    pub filesystem: String,
+    pub volume_serial: String,
+    pub max_component: u32,
+}
+
 const CACHE_TTL: Duration = Duration::from_secs(30);
 
 static CACHE: Mutex<Option<(Instant, Vec<Drive>)>> = Mutex::new(None);
+
+/// Drops the cached list after a mount, unmount or eject so the next read is
+/// the real state instead of a 30-second-old snapshot.
+pub fn invalidate() {
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = None;
+    }
+}
 
 /// Whether the root is a local fixed drive. Only these are indexed; removable
 /// and network drives keep using the live walker.
@@ -76,8 +95,109 @@ fn drive_label(root: &str, name: &str) -> String {
     }
 }
 
-fn drive_space(root: &str) -> (u64, u64) {
+fn wide_to_string(buffer: &[u16]) -> String {
+    let end = buffer.iter().position(|value| *value == 0).unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..end])
+}
+
+/// File-system name, serial and maximum component length of a volume. Network
+/// and WSL roots answer this too; a failure leaves the fields empty rather than
+/// turning the details sheet into an error.
+fn volume_information(root: &str) -> (String, String, u32) {
     let wide = wide_path(root);
+    let mut name = [0u16; 256];
+    let mut filesystem = [0u16; 64];
+    let mut serial = 0u32;
+    let mut max_component = 0u32;
+    let result = unsafe {
+        GetVolumeInformationW(
+            PCWSTR(wide.as_ptr()),
+            Some(&mut name),
+            Some(&mut serial),
+            Some(&mut max_component),
+            None,
+            Some(&mut filesystem),
+        )
+    };
+    if result.is_err() {
+        return (String::new(), String::new(), 0);
+    }
+    (
+        wide_to_string(&filesystem),
+        format!(
+            "{:04X}-{:04X}",
+            (serial >> 16) & 0xFFFF,
+            serial & 0xFFFF
+        ),
+        max_component,
+    )
+}
+
+/// Basic identity of one volume plus its file-system fields. Hardware details
+/// (vendor, model, bus) come from the service layer, which owns the WMI call.
+pub fn details(path: &str) -> Result<DriveDetails> {
+    let root = root_of(path);
+    let drive = list(false)
+        .into_iter()
+        .find(|drive| drive.path.eq_ignore_ascii_case(&root))
+        .ok_or_else(|| CoreError::not_found("找不到该磁盘，它可能已被拔出"))?;
+    let (filesystem, volume_serial, max_component) = volume_information(&drive.path);
+    Ok(DriveDetails {
+        drive,
+        filesystem,
+        volume_serial,
+        max_component,
+    })
+}
+
+/// Renames a local volume label. Only fixed and removable volumes expose one;
+/// network shares and WSL roots report their label from the server instead.
+pub fn set_label(path: &str, label: &str) -> Result<()> {
+    let root = root_of(path);
+    let drive = list(false)
+        .into_iter()
+        .find(|drive| drive.path.eq_ignore_ascii_case(&root))
+        .ok_or_else(|| CoreError::not_found("找不到该磁盘，它可能已被拔出"))?;
+    if drive.kind != "fixed" && drive.kind != "removable" {
+        return Err(CoreError::forbidden(
+            "UNSUPPORTED_VOLUME",
+            "网络磁盘和 WSL 发行版不支持重命名卷标",
+        ));
+    }
+
+    let cleaned = label.trim();
+    if cleaned.chars().count() > 32 {
+        return Err(CoreError::bad_request("INVALID_LABEL", "卷标最多 32 个字符"));
+    }
+    if cleaned
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(CoreError::bad_request(
+            "INVALID_LABEL",
+            "卷标不能包含 \\ / : * ? \" < > |",
+        ));
+    }
+
+    let wide_root = wide_path(&drive.path);
+    let wide_label = wide_path(cleaned);
+    let renamed = unsafe {
+        SetVolumeLabelW(PCWSTR(wide_root.as_ptr()), PCWSTR(wide_label.as_ptr()))
+    };
+    if let Err(error) = renamed {
+        let code = error.code().0 as u32;
+        let message = if code & 0xFFFF == 5 {
+            "没有修改卷标的权限，请以管理员身份运行 Oriel 后再试".to_string()
+        } else {
+            format!("无法重命名卷标：{error}")
+        };
+        return Err(CoreError::forbidden("VOLUME_LABEL_FAILED", message));
+    }
+    invalidate();
+    Ok(())
+}
+
+fn drive_space(root: &str) -> (u64, u64) {    let wide = wide_path(root);
     let mut free_to_caller = 0u64;
     let mut total = 0u64;
     let mut free = 0u64;
@@ -94,6 +214,13 @@ fn drive_space(root: &str) -> (u64, u64) {
     } else {
         (0, 0)
     }
+}
+
+/// Whether the volume still answers. A USB stick that was pulled keeps its
+/// drive letter until Windows tears the volume down, but any access fails.
+fn volume_ready(root: &str) -> bool {
+    let wide = wide_path(root);
+    unsafe { GetFileAttributesW(PCWSTR(wide.as_ptr())) != u32::MAX }
 }
 
 pub fn list(force: bool) -> Vec<Drive> {
@@ -116,9 +243,22 @@ pub fn list(force: bool) -> Vec<Drive> {
         let letter = (b'A' + index as u8) as char;
         let root = format!("{letter}:\\");
         let name = format!("{letter}:");
-        let (total, free) = drive_space(&root);
-        let label = drive_label(&root, &name);
         let kind = drive_kind(&root);
+        // A pulled USB stick keeps its drive letter until Windows tears the
+        // volume down (or forever, if a process still holds a handle), but it
+        // stops answering. Listing it would leave a ghost row that cannot be
+        // opened; the hot-plug poll brings it back when it is reinserted.
+        if (kind == "removable" || kind == "unknown") && !volume_ready(&root) {
+            continue;
+        }
+        let (total, free) = drive_space(&root);
+        // A mapped drive's own volume label is often empty; the UNC target is
+        // what tells the user which server a letter points at.
+        let label = if kind == "network" {
+            crate::network::remote_name(&name).unwrap_or_else(|| drive_label(&root, &name))
+        } else {
+            drive_label(&root, &name)
+        };
         drives.push(Drive {
             path: root,
             label,

@@ -5,16 +5,19 @@ import {
   SFSunMax,
 } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../../store/explorer";
-import { useAppTheme } from "../ThemeProvider";
+import { useAppTheme } from "../app/ThemeProvider";
 import {
   ACCENTS,
+  COLUMN_WIDTH_RANGE,
   DENSITY_LABELS,
-  DENSITY_ROW_HEIGHT,
   FONT_LABELS,
   fontStackFor,
+  GALLERY_ITEM_RANGE,
   GLASS_LABELS,
+  GRID_ICON_RANGE,
   GRID_SIZE_LABELS,
-  GRID_METRICS,
+  gridMetricsFor,
+  LIST_ROW_RANGE,
   SCALES,
 } from "../../lib/appearance";
 import { AccentPicker } from "./AccentPicker";
@@ -41,6 +44,11 @@ const SCALE_KEYS = SCALES.map((item) => item.value);
 const GRID_KEYS: GridSize[] = ["sm", "md", "lg"];
 const DENSITY_KEYS: ListDensity[] = ["compact", "comfortable", "spacious"];
 const GLASS_KEYS: GlassLevel[] = ["off", "normal", "strong"];
+const RANGE_CLASS =
+  "h-2 w-44 cursor-pointer appearance-none rounded-full bg-black/[0.09] dark:bg-white/[0.14] " +
+  "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full " +
+  "[&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-mac-blue " +
+  "[&::-webkit-slider-thumb]:shadow-[0_1px_2px_rgba(0,0,0,0.25)]";
 
 export function SettingsAppearance() {
   const { theme, setTheme } = useAppTheme();
@@ -125,53 +133,115 @@ export function SettingsAppearance() {
 
         <SettingsRow
           title="网格图标大小"
-          detail={`图标视图的格子尺寸，当前 ${GRID_METRICS[appearance.gridSize].itemWidth}×${GRID_METRICS[appearance.gridSize].itemHeight}`}
+          detail={`图标 ${appearance.gridIconSize}px · 格子 ${gridMetricsFor(appearance.gridIconSize).itemWidth}×${gridMetricsFor(appearance.gridIconSize).itemHeight}（Ctrl + 滚轮可微调）`}
         >
-          <ToggleButtonGroup
-            aria-label="网格图标大小"
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[appearance.gridSize]}
-            onSelectionChange={(keys) => {
-              const next = Array.from(keys)[0];
-              if (next === "sm" || next === "md" || next === "lg") {
-                setAppearance("gridSize", next);
+          <div className="flex flex-col items-end gap-2">
+            <ToggleButtonGroup
+              aria-label="网格图标大小"
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={[appearance.gridSize]}
+              onSelectionChange={(keys) => {
+                const next = Array.from(keys)[0];
+                if (next === "sm" || next === "md" || next === "lg") {
+                  setAppearance("gridSize", next);
+                }
+              }}
+              size="sm"
+              className={SEGMENT_TRACK}
+            >
+              {GRID_KEYS.map((key) => (
+                <ToggleButton key={key} id={key} className={SEGMENT_CLASS}>
+                  {GRID_SIZE_LABELS[key]}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <input
+              type="range"
+              aria-label="网格图标尺寸"
+              min={GRID_ICON_RANGE.min}
+              max={GRID_ICON_RANGE.max}
+              step={GRID_ICON_RANGE.step}
+              value={appearance.gridIconSize}
+              onChange={(event) =>
+                setAppearance("gridIconSize", Number(event.target.value))
               }
-            }}
-            size="sm"
-            className={SEGMENT_TRACK}
-          >
-            {GRID_KEYS.map((key) => (
-              <ToggleButton key={key} id={key} className={SEGMENT_CLASS}>
-                {GRID_SIZE_LABELS[key]}
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
+              className={RANGE_CLASS}
+            />
+          </div>
         </SettingsRow>
         <SettingsRow
           title="列表密度"
-          detail={`列表视图的行高，当前 ${DENSITY_ROW_HEIGHT[appearance.density]}px`}
+          detail={`列表视图的行高，当前 ${appearance.listRowHeight}px（Ctrl + 滚轮可微调）`}
         >
-          <ToggleButtonGroup
-            aria-label="列表密度"
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={[appearance.density]}
-            onSelectionChange={(keys) => {
-              const next = Array.from(keys)[0];
-              if (next === "compact" || next === "comfortable" || next === "spacious") {
-                setAppearance("density", next);
+          <div className="flex flex-col items-end gap-2">
+            <ToggleButtonGroup
+              aria-label="列表密度"
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={[appearance.density]}
+              onSelectionChange={(keys) => {
+                const next = Array.from(keys)[0];
+                if (next === "compact" || next === "comfortable" || next === "spacious") {
+                  setAppearance("density", next);
+                }
+              }}
+              size="sm"
+              className={SEGMENT_TRACK}
+            >
+              {DENSITY_KEYS.map((key) => (
+                <ToggleButton key={key} id={key} className={SEGMENT_CLASS}>
+                  {DENSITY_LABELS[key]}
+                </ToggleButton>
+              ))}
+            </ToggleButtonGroup>
+            <input
+              type="range"
+              aria-label="列表行高"
+              min={LIST_ROW_RANGE.min}
+              max={LIST_ROW_RANGE.max}
+              step={LIST_ROW_RANGE.step}
+              value={appearance.listRowHeight}
+              onChange={(event) =>
+                setAppearance("listRowHeight", Number(event.target.value))
               }
-            }}
-            size="sm"
-            className={SEGMENT_TRACK}
-          >
-            {DENSITY_KEYS.map((key) => (
-              <ToggleButton key={key} id={key} className={SEGMENT_CLASS}>
-                {DENSITY_LABELS[key]}
-              </ToggleButton>
-            ))}
-          </ToggleButtonGroup>
+              className={RANGE_CLASS}
+            />
+          </div>
+        </SettingsRow>
+        <SettingsRow
+          title="画廊卡片大小"
+          detail={`底部胶片条的卡片宽度，当前 ${appearance.galleryItemWidth}px（Ctrl + 滚轮可微调）`}
+        >
+          <input
+            type="range"
+            aria-label="画廊卡片宽度"
+            min={GALLERY_ITEM_RANGE.min}
+            max={GALLERY_ITEM_RANGE.max}
+            step={GALLERY_ITEM_RANGE.step}
+            value={appearance.galleryItemWidth}
+            onChange={(event) =>
+              setAppearance("galleryItemWidth", Number(event.target.value))
+            }
+            className={RANGE_CLASS}
+          />
+        </SettingsRow>
+        <SettingsRow
+          title="分栏宽度"
+          detail={`分栏视图的单列宽度，当前 ${appearance.columnWidth}px（Ctrl + 滚轮可微调）`}
+        >
+          <input
+            type="range"
+            aria-label="分栏宽度"
+            min={COLUMN_WIDTH_RANGE.min}
+            max={COLUMN_WIDTH_RANGE.max}
+            step={COLUMN_WIDTH_RANGE.step}
+            value={appearance.columnWidth}
+            onChange={(event) =>
+              setAppearance("columnWidth", Number(event.target.value))
+            }
+            className={RANGE_CLASS}
+          />
         </SettingsRow>
 
         <SettingsRow

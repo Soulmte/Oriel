@@ -7,7 +7,7 @@ import {
 import { APP_VERSION, GITHUB_URL, GITEE_URL } from "@oriel/shared";
 import type { UpdateInfoDto } from "@oriel/shared";
 import { useExplorer } from "../../store/explorer";
-import { useAppTheme } from "../ThemeProvider";
+import { useAppTheme } from "../app/ThemeProvider";
 import { api, errorMessage } from "../../lib/api";
 import { installUpdate } from "../../lib/system";
 import { formatBytes } from "../../lib/format";

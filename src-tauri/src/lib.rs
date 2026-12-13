@@ -1,5 +1,6 @@
 mod shell;
 mod system;
+mod device_watch;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -9,7 +10,12 @@ use tauri::{Emitter, Manager, RunEvent};
 /// Shells quote `%1` and some programs append a trailing separator, which
 /// leaves a stray quote or backslash in argv (`D:\dir\"` arrives as
 /// `D:\dir\"` minus the opening quote). Clean it up before probing the disk.
-fn path_arg(raw: &str) -> Option<system::StartupTarget> {
+/// Cleans one argv entry into something the shell can open.
+///
+/// Shells quote `%1`, and Windows argv parsing turns `"E:\"` into `E:"` (the
+/// backslash escapes the closing quote). Left alone that becomes `E:`, which is
+/// a drive-relative path the service rejects, so the drive root is restored.
+fn clean_path_arg(raw: &str) -> Option<String> {
     let mut cleaned = raw.trim().trim_matches('"').trim();
     // `explorer.exe /select,"path"` reaches us through the App Paths entry
     // (see `system::EXPLORER_APP_PATH`); treat the path after the switch as the
@@ -25,10 +31,19 @@ fn path_arg(raw: &str) -> Option<system::StartupTarget> {
         return None;
     }
 
-    let path = Path::new(cleaned);
+    let bytes = cleaned.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Some(format!("{cleaned}\\"));
+    }
+    Some(cleaned.to_string())
+}
+
+fn path_arg(raw: &str) -> Option<system::StartupTarget> {
+    let cleaned = clean_path_arg(raw)?;
+    let path = Path::new(&cleaned);
     if path.is_dir() {
         return Some(system::StartupTarget {
-            path: cleaned.to_string(),
+            path: cleaned,
             select: None,
         });
     }
@@ -40,7 +55,7 @@ fn path_arg(raw: &str) -> Option<system::StartupTarget> {
             .filter(|parent| !parent.as_os_str().is_empty())
             .map(|parent| system::StartupTarget {
                 path: parent.to_string_lossy().to_string(),
-                select: Some(cleaned.to_string()),
+                select: Some(cleaned.clone()),
             });
     }
     None
@@ -107,9 +122,27 @@ fn launch_real_explorer(args: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_targets, path_arg, system};
+    use super::{clean_path_arg, merge_targets, path_arg, system};
     #[cfg(windows)]
     use super::explorer_passthrough;
+
+    #[test]
+    fn a_shell_quoted_drive_root_keeps_its_separator() {
+        // `explorer.exe "E:\"` reaches argv as `E:"`.
+        assert_eq!(clean_path_arg("E:\"").as_deref(), Some("E:\\"));
+        assert_eq!(clean_path_arg("\"E:\\\"").as_deref(), Some("E:\\"));
+        assert_eq!(clean_path_arg(" e: ").as_deref(), Some("e:\\"));
+    }
+
+    #[test]
+    fn switches_and_blank_arguments_are_not_paths() {
+        assert_eq!(clean_path_arg("--hidden"), None);
+        assert_eq!(clean_path_arg("   "), None);
+        assert_eq!(
+            clean_path_arg("/select,\"D:\\tmp\\a.txt\"").as_deref(),
+            Some("D:\\tmp\\a.txt")
+        );
+    }
 
     #[test]
     fn a_file_target_opens_its_folder_and_selects_the_file() {
@@ -281,6 +314,9 @@ pub fn run() {
         )))
         .manage(system::StartupPaths(std::sync::Mutex::new(paths)))
         .setup(move |app| {
+            // USB sticks and phones: refresh the lists the moment Windows
+            // reports the device tree change.
+            device_watch::start(app.handle().clone());
             // Preferences are applied before the first frame: a user who hid
             // the tray icon should never see it flash back on launch, and an
             // autostart launch must not steal focus.

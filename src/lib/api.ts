@@ -5,6 +5,7 @@ import type {
   CleanupReportDto,
   CleanupResultDto,
   DirectorySizeDto,
+  DriveDetailsDto,
   DriveDto,
   EntryDto,
   FileInfoDto,
@@ -15,6 +16,9 @@ import type {
   LeftoverReportDto,
   ListResponse,
   LockListResponse,
+  NetworkBrowseDto,
+  NetworkConnectionDto,
+  PortableDeviceDto,
   PreviewResponse,
   RecycleListResponse,
   PortListResponse,
@@ -189,7 +193,46 @@ export const api = {
 
   systemInfo: () => request<SystemInfoDto>("/system/info"),
 
-  drives: () => request<DriveDto[]>("/drives"),
+  /** Logical drives; `refresh` bypasses the server-side 30 s cache. */
+  drives: (refresh = false) =>
+    request<DriveDto[]>(`/drives${refresh ? "?refresh=1" : ""}`),
+
+  /** Volume identity + physical-disk facts for the details sheet. */
+  driveDetails: (path: string) =>
+    request<DriveDetailsDto>(`/drives/details${query({ path })}`),
+
+  /** Renames a fixed or removable volume label. */
+  renameDrive: (path: string, label: string) =>
+    post<{ ok: true }>("/drives/label", { path, label }),
+
+  /** Ejects removable media (locks and dismounts the volume first). */
+  ejectDrive: (path: string) =>
+    post<{ ok: true }>("/drives/eject", { path }),
+
+  /** Active mapped network drives. */
+  network: () => request<NetworkConnectionDto[]>("/network"),
+
+  /** The network neighbourhood tree, bounded server-side. */
+  networkBrowse: () => request<NetworkBrowseDto>("/network/browse"),
+
+  /** Maps an SMB share; the password is only forwarded to Windows. */
+  networkConnect: (payload: {
+    remote: string;
+    local?: string;
+    username?: string;
+    password?: string;
+    persist?: boolean;
+  }) => post<NetworkConnectionDto>("/network/connect", payload),
+
+  networkDisconnect: (local: string, force = false) =>
+    post<{ ok: true }>("/network/disconnect", { local, force }),
+
+  /** Phones and cameras attached over MTP. */
+  devices: () => request<PortableDeviceDto[]>("/system/devices"),
+
+  /** Opens This PC in Explorer, where the device contents are browsable. */
+  openDeviceLocation: () =>
+    post<{ ok: true }>("/system/devices/open", {}),
 
   special: () => request<SpecialFolderDto[]>("/special"),
 
@@ -312,6 +355,10 @@ export const api = {
       paths,
       ...(size ? { size } : {}),
     }),
+
+  /** Whether each folder holds anything, for the empty-folder icon. */
+  folderStates: (paths: string[]) =>
+    post<{ folders: Record<string, boolean> }>("/fs/folder-state", { paths }),
 
   search: (
     path: string,

@@ -115,7 +115,7 @@ fn trim(rgba: &mut Vec<u8>, width: u32, height: u32) -> (u32, u32) {
     (new_width, new_height)
 }
 
-unsafe fn bitmap_to_rgba(hbitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) unsafe fn bitmap_to_rgba(hbitmap: HBITMAP) -> Option<(u32, u32, Vec<u8>)> {
     let mut bitmap = BITMAP::default();
     let got = GetObjectW(
         HGDIOBJ(hbitmap.0),
@@ -295,7 +295,7 @@ unsafe fn icon_to_rgba(hicon: HICON) -> Option<(u32, u32, Vec<u8>)> {
     Some((out_width, out_height, buffer))
 }
 
-fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, width, height);
