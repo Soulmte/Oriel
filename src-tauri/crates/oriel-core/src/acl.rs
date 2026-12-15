@@ -5,6 +5,7 @@
 //! the display language. Edits go through the system `icacls` / `takeown`
 //! tools, which already know how to merge inherited and explicit ACEs.
 
+use crate::wide;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::process::Command;
@@ -17,9 +18,9 @@ use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
 };
 use windows::Win32::Security::{
-    GetAce, GetAclInformation, LookupAccountSidW, AclSizeInformation, DACL_SECURITY_INFORMATION,
-    GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SID_NAME_USE, ACL_SIZE_INFORMATION,
+    AclSizeInformation, GetAce, GetAclInformation, LookupAccountSidW, ACL_SIZE_INFORMATION,
+    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
 };
 use windows::Win32::System::WindowsProgramming::GetUserNameW;
 use windows::Win32::UI::Shell::IsUserAnAdmin;
@@ -67,10 +68,6 @@ pub struct AclInfo {
     pub current_user: String,
     pub directory: bool,
     pub entries: Vec<AclEntry>,
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 pub fn elevated() -> bool {
@@ -199,6 +196,43 @@ fn read_entries(dacl: *mut windows::Win32::Security::ACL) -> Vec<AclEntry> {
     entries
 }
 
+/// Check for explicit permissions on this directory without resolving account names.
+/// This describes the ACL, not the user's effective access.
+pub fn has_custom_permissions(path: &str) -> bool {
+    let target = crate::paths::wide_path(path);
+    let mut dacl = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            PCWSTR(target.as_ptr()),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            None,
+            None,
+            Some(&mut dacl),
+            None,
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return false;
+    }
+    // The descriptor owns the ACL and its entries until LocalFree below.
+    let custom = !dacl.is_null()
+        && (0..unsafe { (*dacl).AceCount } as u32).any(|index| {
+            let mut ace = std::ptr::null_mut();
+            if unsafe { GetAce(dacl, index, &mut ace) }.is_err() || ace.is_null() {
+                return false;
+            }
+            let header = unsafe { &*ace.cast::<windows::Win32::Security::ACE_HEADER>() };
+            header.AceFlags & (ACE_FLAG_INHERITED | ACE_FLAG_INHERIT_ONLY) == 0
+        });
+    unsafe {
+        LocalFree(Some(HLOCAL(descriptor.0)));
+    }
+    custom
+}
+
 pub fn info(path: &str) -> Result<AclInfo> {
     let target = wide(path);
     let mut owner = PSID::default();
@@ -219,7 +253,11 @@ pub fn info(path: &str) -> Result<AclInfo> {
     };
     if status != ERROR_SUCCESS {
         return Err(if status == ERROR_ACCESS_DENIED {
-            CoreError::new(403, "PERMISSION_DENIED", format!("没有权限读取“{path}”的权限设置"))
+            CoreError::new(
+                403,
+                "PERMISSION_DENIED",
+                format!("没有权限读取“{path}”的权限设置"),
+            )
         } else {
             CoreError::internal(format!("读取权限设置失败（Windows 错误 {}）", status.0))
         });
@@ -230,7 +268,9 @@ pub fn info(path: &str) -> Result<AclInfo> {
         group: trustee_name(group),
         elevated: elevated(),
         current_user: current_user(),
-        directory: std::fs::metadata(path).map(|value| value.is_dir()).unwrap_or(false),
+        directory: std::fs::metadata(path)
+            .map(|value| value.is_dir())
+            .unwrap_or(false),
         entries: read_entries(dacl),
     };
     unsafe {
@@ -287,7 +327,11 @@ fn run(program: &str, args: &[String]) -> Result<()> {
             "PERMISSION_DENIED",
             format!(
                 "需要管理员权限才能完成这个操作。{}",
-                if detail.is_empty() { String::new() } else { detail }
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    detail
+                }
             ),
         ));
     }
@@ -315,12 +359,7 @@ fn permission_string(rights: &str, directory: bool) -> Result<&'static str> {
         ("modify", false) => "M",
         ("full", true) => "(OI)(CI)F",
         ("full", false) => "F",
-        _ => {
-            return Err(CoreError::bad_request(
-                "INVALID_RIGHTS",
-                "未知的权限类型",
-            ))
-        }
+        _ => return Err(CoreError::bad_request("INVALID_RIGHTS", "未知的权限类型")),
     })
 }
 
@@ -355,11 +394,7 @@ pub fn revoke(path: &str, trustee: &str, recursive: bool) -> Result<AclInfo> {
         ));
     }
     let directory = is_directory(path)?;
-    let mut args = vec![
-        path.to_string(),
-        "/remove".to_string(),
-        trustee.to_string(),
-    ];
+    let mut args = vec![path.to_string(), "/remove".to_string(), trustee.to_string()];
     if recursive && directory {
         args.push("/T".to_string());
     }

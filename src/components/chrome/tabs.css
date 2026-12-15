@@ -1,0 +1,74 @@
+.tab-bar, .tab-strip, .browser-tab, .browser-tab [role=tab] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.tab-bar { max-width: 100%; gap: 4px; color: var(--color-mac-text); }
+.tab-strip {
+  flex: 1;
+  gap: 3px;
+  padding: 3px 1px;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.tab-strip::-webkit-scrollbar { display: none; }
+.browser-tab {
+  position: relative;
+  flex: 0 1 168px;
+  width: 168px;
+  min-width: 112px;
+  height: 29px;
+  padding-right: 5px;
+  border-radius: 7px;
+  touch-action: none;
+  transition: background-color 100ms, box-shadow 100ms;
+}
+.browser-tab:not([data-active=true]):hover, .tab-action:hover, .browser-tab [data-tab-close]:hover {
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+}
+.browser-tab[data-active=true] {
+  background: var(--color-mac-surface);
+  box-shadow: 0 0 0 1px var(--color-mac-line), 0 1px 3px rgb(0 0 0 / 9%);
+  font-weight: 500;
+}
+.browser-tab[data-active=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto 11px 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-gradient, none) var(--color-mac-blue);
+  pointer-events: none;
+}
+.browser-tab:not(:hover):not([data-active=true]) + .browser-tab:not(:hover):not([data-active=true])::before {
+  content: "";
+  position: absolute;
+  inset: 7px auto 7px -2px;
+  width: 1px;
+  background: var(--color-mac-line);
+}
+.browser-tab[data-dragging=true] { opacity: .6; background-color: var(--color-mac-blue-soft); }
+.browser-tab [role=tab] {
+  flex: 1;
+  height: 100%;
+  gap: 7px;
+  padding-inline: 10px 4px;
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: 6px;
+}
+.tab-symbol { display: grid; width: 16px; flex: none; place-items: center; color: var(--color-mac-muted); }
+.browser-tab[data-active=true] .tab-symbol { color: var(--color-mac-blue); }
+.tab-bar button:focus-visible { outline: 2px solid var(--color-mac-blue); outline-offset: -2px; }
+.tab-action, .browser-tab [data-tab-close] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: color-mix(in srgb, var(--color-mac-text) 72%, transparent);
+  border-radius: 5px;
+  width: 28px;
+  height: 28px;
+}
+.browser-tab [data-tab-close] { width: 18px; height: 18px; transition: opacity 100ms; }
+.browser-tab[data-active=false]:not(:hover):not(:focus-within) [data-tab-close] { opacity: 0; pointer-events: none; }

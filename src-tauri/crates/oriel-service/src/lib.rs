@@ -53,7 +53,8 @@ impl From<CoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let status = StatusCode::from_u16(self.0.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let status =
+            StatusCode::from_u16(self.0.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let body = json!({ "error": { "code": self.0.code, "message": self.0.message } });
         (status, Json(body)).into_response()
     }
@@ -76,7 +77,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/drives/eject", post(routes::system::eject_drive))
         .route("/api/network", get(routes::system::network_list))
         .route("/api/network/browse", get(routes::system::network_browse))
-        .route("/api/network/connect", post(routes::system::network_connect))
+        .route(
+            "/api/network/connect",
+            post(routes::system::network_connect),
+        )
         .route(
             "/api/network/disconnect",
             post(routes::system::network_disconnect),
@@ -91,10 +95,16 @@ pub fn router(state: AppState) -> Router {
         .route("/api/system/ports", get(routes::system::ports))
         .route("/api/system/ports/kill", post(routes::system::kill_port))
         .route("/api/system/processes", get(routes::system::processes))
-        .route("/api/system/processes/kill", post(routes::system::kill_process))
+        .route(
+            "/api/system/processes/kill",
+            post(routes::system::kill_process),
+        )
         .route("/api/system/locks", get(routes::system::locks))
         .route("/api/system/cleanup", get(routes::system::cleanup))
-        .route("/api/system/cleanup/clean", post(routes::system::cleanup_run))
+        .route(
+            "/api/system/cleanup/clean",
+            post(routes::system::cleanup_run),
+        )
         .route(
             "/api/system/cleanup/stream",
             get(routes::system::cleanup_stream),
@@ -140,20 +150,32 @@ pub fn router(state: AppState) -> Router {
         .route("/api/fs/thumbnail", get(routes::extra::thumbnail))
         .route("/api/fs/mkdir", post(routes::write::mkdir))
         .route("/api/fs/new-file", post(routes::write::new_file))
-        .route("/api/fs/new-office-file", post(routes::write::new_office_file))
+        .route(
+            "/api/fs/new-office-file",
+            post(routes::write::new_office_file),
+        )
         .route("/api/fs/terminal", post(routes::write::terminal))
         .route("/api/fs/rename", post(routes::write::rename))
         .route("/api/fs/batch-rename", post(routes::write::batch_rename))
         .route("/api/fs/copy", post(routes::write::copy))
         .route("/api/fs/move", post(routes::write::move_entries))
         .route("/api/fs/delete", post(routes::write::delete))
-        .route("/api/fs/clipboard", get(routes::write::read_clipboard).post(routes::write::set_clipboard))
+        .route(
+            "/api/fs/clipboard",
+            get(routes::write::read_clipboard).post(routes::write::set_clipboard),
+        )
         .route("/api/fs/conflicts", post(routes::write::conflicts))
         .route("/api/fs/transfer", post(routes::write::transfer))
         .route("/api/fs/tasks/{id}", get(routes::write::task))
-        .route("/api/fs/tasks/{id}/cancel", post(routes::write::cancel_task))
+        .route(
+            "/api/fs/tasks/{id}/cancel",
+            post(routes::write::cancel_task),
+        )
         .route("/api/fs/tasks/{id}/pause", post(routes::write::pause_task))
-        .route("/api/fs/tasks/{id}/resume", post(routes::write::resume_task))
+        .route(
+            "/api/fs/tasks/{id}/resume",
+            post(routes::write::resume_task),
+        )
         .route("/api/fs/tasks/{id}/retry", post(routes::write::retry_task))
         .route("/api/fs/open", post(routes::write::open))
         .route("/api/fs/reveal", post(routes::write::reveal))
@@ -162,10 +184,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/fs/open-with", post(routes::write::open_with))
         .route("/api/search/index/status", get(routes::fs::index_status))
         .route("/api/search/index/build", post(routes::fs::index_build))
-        .route(
-            "/api/fs/open-with/apps",
-            get(routes::write::open_with_apps),
-        )
+        .route("/api/fs/open-with/apps", get(routes::write::open_with_apps))
         .route("/api/fs/share", post(routes::write::share))
         .route(
             "/api/fs/send-to",
@@ -181,11 +200,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/archive/add", post(routes::extra::add_archive))
         .route(
             "/api/imagebed/upload",
-            post(routes::imagebed::upload)
-                .layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
+            post(routes::imagebed::upload).layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
         )
         .route("/api/app/update", get(routes::extra::update_check))
-        .route("/api/app/update/download", post(routes::extra::update_download))
+        .route(
+            "/api/app/update/download",
+            post(routes::extra::update_download),
+        )
         .route("/api/events", get(routes::fs::events))
         .fallback(routes::not_migrated)
         .layer(cors)
@@ -214,5 +235,8 @@ pub fn token_ok(headers: &HeaderMap, query_token: Option<&str>) -> bool {
         .get("x-api-token")
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
-    header == expected.trim() || query_token.map(|value| value == expected.trim()).unwrap_or(false)
+    header == expected.trim()
+        || query_token
+            .map(|value| value == expected.trim())
+            .unwrap_or(false)
 }

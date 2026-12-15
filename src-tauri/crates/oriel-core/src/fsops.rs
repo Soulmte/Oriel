@@ -9,8 +9,7 @@ use std::path::Path;
 
 use windows::core::PCWSTR;
 use windows::Win32::UI::Shell::{
-    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
-    SHFILEOPSTRUCTW,
+    SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
 };
 
 use crate::entry;
@@ -25,6 +24,14 @@ pub trait Control: Send + Sync {
     fn is_paused(&self) -> bool {
         false
     }
+
+    fn checkpoint(&self) -> Result<()> {
+        while self.is_paused() {
+            self.check()?;
+            std::thread::sleep(std::time::Duration::from_millis(120));
+        }
+        self.check()
+    }
 }
 
 pub struct Free;
@@ -37,14 +44,6 @@ impl Control for Free {
 
 fn conflict(name: &str) -> CoreError {
     CoreError::new(409, "CONFLICT", format!("“{name}” 已存在"))
-}
-
-fn wait_if_paused(control: &dyn Control) -> Result<()> {
-    while control.is_paused() {
-        control.check()?;
-        std::thread::sleep(std::time::Duration::from_millis(120));
-    }
-    control.check()
 }
 
 pub fn create_folder(parent: &str, name: &str) -> Result<String> {
@@ -85,7 +84,10 @@ pub fn create_file(parent: &str, name: &str, content: &[u8]) -> Result<String> {
 
 pub fn rename_entry(target: &str, new_name: &str) -> Result<String> {
     let name = validate_entry_name(new_name)?;
-    let destination = join(&paths::parent_of(target).unwrap_or_else(|| paths::root_of(target)), &name);
+    let destination = join(
+        &paths::parent_of(target).unwrap_or_else(|| paths::root_of(target)),
+        &name,
+    );
     if paths::is_same_path(target, &destination) && paths::file_name_of(target) == name {
         return Ok(target.to_string());
     }
@@ -183,8 +185,7 @@ fn copy_file(
         .open(destination)?;
     let mut buffer = vec![0u8; CHUNK];
     loop {
-        control.check()?;
-        wait_if_paused(control)?;
+        control.checkpoint()?;
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -204,6 +205,7 @@ pub fn copy_tree(
     control: &dyn Control,
     on_bytes: &mut dyn FnMut(u64),
 ) -> Result<()> {
+    control.checkpoint()?;
     let stat = entry::stat(source)?;
     if stat.kind != "directory" {
         return copy_file(Path::new(source), Path::new(destination), control, on_bytes);
@@ -216,6 +218,22 @@ pub fn copy_tree(
         copy_tree(&from, &to, control, on_bytes)?;
     }
     Ok(())
+}
+
+/// 同卷提交与恢复都不能覆盖并发创建的文件。
+pub fn rename_exclusive(source: &str, destination: &str) -> std::io::Result<()> {
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+    let from = crate::wide(source);
+    let to = crate::wide(destination);
+    // Both buffers are NUL-terminated and remain alive for the synchronous call.
+    unsafe {
+        MoveFileExW(
+            PCWSTR(from.as_ptr()),
+            PCWSTR(to.as_ptr()),
+            MOVE_FILE_FLAGS(0),
+        )
+    }
+    .map_err(|error| std::io::Error::from_raw_os_error(error.code().0 & 0xffff))
 }
 
 pub fn move_entry(
@@ -368,12 +386,10 @@ fn command_exists(program: &str) -> bool {
 fn spawn_elevated(program: &str, arguments: &str, directory: &str) -> Result<()> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_NOCLOSEPROCESS};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    let wide = |value: &str| -> Vec<u16> {
-        value.encode_utf16().chain(std::iter::once(0)).collect()
-    };
+    use crate::wide;
     let verb = wide("runas");
     let file = wide(program);
     let params = wide(arguments);
@@ -389,9 +405,7 @@ fn spawn_elevated(program: &str, arguments: &str, directory: &str) -> Result<()>
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }.map_err(|error| {
-        CoreError::internal(format!(
-            "无法以管理员身份启动命令提示符（{error}）"
-        ))
+        CoreError::internal(format!("无法以管理员身份启动命令提示符（{error}）"))
     })?;
     if !info.hProcess.is_invalid() {
         unsafe {

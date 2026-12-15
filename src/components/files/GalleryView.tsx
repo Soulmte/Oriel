@@ -59,7 +59,8 @@ function FilmstripItem({
   onOpen: () => void;
 }) {
   const setContextMenu = useExplorer((state) => state.setContextMenu);
-  const image = isImage(entry);
+  const showThumbnails = useExplorer(state => state.showThumbnails);
+  const image = showThumbnails && isImage(entry);
 
   return (
     <button
@@ -98,7 +99,7 @@ function FilmstripItem({
         entry={entry}
         showExtensions={showExtensions}
         multiline
-        className="w-full justify-center text-center text-[11px] leading-[13px] text-mac-text/90"
+        className="w-full shrink-0 justify-center text-center text-[11px] leading-4 text-mac-text/90"
       />
     </button>
   );
@@ -121,7 +122,7 @@ export function GalleryView({
   const galleryItemWidth = useExplorer((state) => state.appearance.galleryItemWidth);
   const stripStep = galleryItemWidth + 6;
   const thumbHeight = Math.round(galleryItemWidth * 0.6);
-  const stripHeight = thumbHeight + 54;
+  const stripHeight = thumbHeight + 60;
   const iconSize = Math.round(galleryItemWidth * 0.52);
 
 

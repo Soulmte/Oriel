@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../lib/api";
 import type { SearchIndexVolumeDto } from "../../lib/api";
+import { HardDrive } from "lucide-react";
 import { useExplorer } from "../../store/explorer";
 import {
   SETTINGS_BUTTON,
@@ -112,31 +113,7 @@ export function SettingsSearch() {
           title="全盘名称索引"
           detail="首次整盘搜索后自动建立，也可以在这里给其他磁盘预先建好。索引只保存在本机。"
         >
-          <div className="flex max-w-[360px] flex-col items-end gap-1.5">
-            <div className="flex flex-col items-end gap-0.5 text-[11px] text-mac-muted">
-              {roots.length === 0 ? (
-                <span>未发现固定磁盘</span>
-              ) : (
-                roots.map((item) => {
-                  const status = statusByRoot.get(rootKey(item.root));
-                  return (
-                    <span
-                      key={item.root}
-                      title={status?.error ?? undefined}
-                      className={
-                        status?.state === "error"
-                          ? "text-[#ff453a]"
-                          : undefined
-                      }
-                    >
-                      {item.label} ·{" "}
-                      {status ? indexStateLabel(status) : "未建立"}
-                    </span>
-                  );
-                })
-              )}
-            </div>
-            <div className="flex items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center justify-end gap-2">
               {missing.length > 0 && (
                 <button
                   type="button"
@@ -152,14 +129,25 @@ export function SettingsSearch() {
                   type="button"
                   onClick={() => void rebuildAll()}
                   disabled={busy}
-                  className="rounded-[6px] px-1.5 py-1 text-[11px] text-mac-muted transition-colors hover:bg-black/[0.05] hover:text-mac-text disabled:opacity-50 dark:hover:bg-white/[0.08]"
+                  className={SETTINGS_BUTTON}
                 >
                   重建全部索引
                 </button>
               )}
-            </div>
           </div>
         </SettingsRow>
+        {roots.length === 0 && <p className="px-3.5 py-3 text-[12px] text-mac-muted">未发现固定磁盘</p>}
+        {roots.map(item => {
+          const status = statusByRoot.get(rootKey(item.root));
+          return (
+            <div key={item.root} className="flex flex-wrap items-center gap-2 px-3.5 py-3 text-[12px]">
+              <HardDrive size={16} className="text-mac-muted" />{item.label}
+              <span className="ml-auto tabular-nums text-mac-muted">{status ? indexStateLabel(status) : "未建立"}</span>
+              <span className={`size-2 rounded-full ${status?.state === "ready" ? "bg-emerald-500" : status?.state === "building" ? "accent-fill" : status?.state === "error" ? "bg-red-500" : "bg-mac-muted/40"}`} />
+              {status?.error && <p className="w-full break-words text-red-500">{status.error}</p>}
+            </div>
+          );
+        })}
 
         <SettingsRow
           title="索引范围"

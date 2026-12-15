@@ -1,0 +1,38 @@
+@layer components {
+  .tool-action {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    padding-inline: 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 500;
+    transition: background-color 100ms, opacity 100ms;
+  }
+  .tool-action:disabled { pointer-events: none; opacity: 0.5; }
+  .tool-action:focus-visible { outline: 2px solid var(--color-mac-blue); outline-offset: 1px; }
+  .tool-action-primary, .tool-action-danger {
+    color: white;
+    background: var(--color-mac-blue);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 14%);
+  }
+  .tool-action-danger { background: #ff453a; }
+  .tool-action:hover { opacity: 0.9; }
+  .tool-action:active { opacity: 0.8; }
+  .tool-action-secondary {
+    color: var(--color-mac-text);
+    background: #f7f7f9;
+    border-color: rgb(0 0 0 / 12%);
+    box-shadow: 0 0.5px 1.5px rgb(0 0 0 / 6%);
+  }
+  .tool-action-secondary:hover { background: #f0f0f3; }
+  :is(.dark, [data-theme="dark"]) .tool-action-secondary {
+    background: rgb(255 255 255 / 9%);
+    border-color: rgb(255 255 255 / 12%);
+  }
+  :is(.dark, [data-theme="dark"]) .tool-action-secondary:hover { background: rgb(255 255 255 / 15%); }
+}

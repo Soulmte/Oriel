@@ -244,10 +244,7 @@ fn specs() -> Vec<CategorySpec> {
     });
 
     let mut wer_rules = vec![
-        PathRule::Contents(join(
-            &program_data,
-            "Microsoft\\Windows\\WER\\ReportQueue",
-        )),
+        PathRule::Contents(join(&program_data, "Microsoft\\Windows\\WER\\ReportQueue")),
         PathRule::Contents(join(
             &program_data,
             "Microsoft\\Windows\\WER\\ReportArchive",
@@ -520,7 +517,10 @@ pub fn analyze(drive: &str) -> Result<CleanupReport> {
             }
         }
 
-        for item in entries.iter().filter(|item| item.is_dir() && !item.is_link()) {
+        for item in entries
+            .iter()
+            .filter(|item| item.is_dir() && !item.is_link())
+        {
             if Instant::now() > deadline {
                 partial = true;
                 break;
@@ -552,8 +552,8 @@ pub fn analyze(drive: &str) -> Result<CleanupReport> {
         partial = true;
     }
 
-    folders.sort_by(|a, b| b.size.cmp(&a.size));
-    large.sort_by(|a, b| b.size.cmp(&a.size));
+    folders.sort_by_key(|item| std::cmp::Reverse(item.size));
+    large.sort_by_key(|item| std::cmp::Reverse(item.size));
     large.dedup_by(|a, b| a.path.eq_ignore_ascii_case(&b.path));
     large.truncate(MAX_LARGE_FILES);
 
@@ -587,13 +587,9 @@ impl DeleteAcc {
     }
 }
 
-fn clear_readonly(path: &Path) {
-    if let Ok(metadata) = std::fs::symlink_metadata(path) {
-        let mut permissions = metadata.permissions();
-        if permissions.readonly() {
-            permissions.set_readonly(false);
-            let _ = std::fs::set_permissions(path, permissions);
-        }
+fn clear_readonly(path: &Path, metadata: &std::fs::Metadata) {
+    if metadata.permissions().readonly() {
+        let _ = crate::actions::update_readonly(path, false);
     }
 }
 
@@ -609,14 +605,14 @@ fn delete_tree(path: &Path, acc: &mut DeleteAcc) {
                 delete_tree(&child.path(), acc);
             }
         }
-        clear_readonly(path);
+        clear_readonly(path, &metadata);
         if let Err(error) = std::fs::remove_dir(path) {
             acc.failed += 1;
             acc.push_error(format!("{}: {error}", path.display()));
         }
     } else if metadata.file_type().is_file() {
         let size = metadata.len();
-        clear_readonly(path);
+        clear_readonly(path, &metadata);
         match std::fs::remove_file(path) {
             Ok(()) => {
                 acc.freed = acc.freed.saturating_add(size);
@@ -772,7 +768,7 @@ where
         .iter()
         .filter(|item| !item.is_dir() && !item.is_link())
         .collect();
-    files.sort_by(|a, b| b.size.cmp(&a.size));
+    files.sort_by_key(|item| std::cmp::Reverse(item.size));
     if files.len() > MAX_FILE_NODES {
         files.truncate(MAX_FILE_NODES);
         partial = true;
@@ -796,7 +792,7 @@ where
         .filter(|item| item.is_dir() && !item.is_link())
         .map(|item| (item.name.clone(), join(&root, &item.name)))
         .collect();
-    dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    dirs.sort_by_key(|a| a.0.to_lowercase());
     if dirs.len() > MAX_DIR_NODES {
         dirs.truncate(MAX_DIR_NODES);
         partial = true;
@@ -808,58 +804,56 @@ where
 
     std::thread::scope(|scope| {
         for _ in 0..TREE_WORKERS.min(dirs.len().max(1)) {
-            scope.spawn(|| {
-                loop {
-                    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
-                        break;
-                    }
-                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some((name, child)) = dirs.get(index) else {
-                        break;
-                    };
-                    if Instant::now() > deadline {
-                        partial_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                        break;
-                    }
-                    if !emit(CleanupEvent::Scan {
-                        name: name.clone(),
-                        path: child.clone(),
-                    }) {
-                        cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-                        break;
-                    }
+            scope.spawn(|| loop {
+                if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((name, child)) = dirs.get(index) else {
+                    break;
+                };
+                if Instant::now() > deadline {
+                    partial_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                    break;
+                }
+                if !emit(CleanupEvent::Scan {
+                    name: name.clone(),
+                    path: child.clone(),
+                }) {
+                    cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+                    break;
+                }
 
-                    let child_deadline = deadline.min(Instant::now() + CHILD_BUDGET);
-                    let (size, file_count, completed) = {
-                        let mut progress = |size: u64, files: u64| {
-                            emit(CleanupEvent::Node {
-                                name: name.clone(),
-                                path: child.clone(),
-                                kind: "directory",
-                                size,
-                                files,
-                                complete: false,
-                                partial: false,
-                            })
-                        };
-                        measure_child(child, child_deadline, &mut progress)
+                let child_deadline = deadline.min(Instant::now() + CHILD_BUDGET);
+                let (size, file_count, completed) = {
+                    let mut progress = |size: u64, files: u64| {
+                        emit(CleanupEvent::Node {
+                            name: name.clone(),
+                            path: child.clone(),
+                            kind: "directory",
+                            size,
+                            files,
+                            complete: false,
+                            partial: false,
+                        })
                     };
-                    if !completed {
-                        partial_flag.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
+                    measure_child(child, child_deadline, &mut progress)
+                };
+                if !completed {
+                    partial_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
 
-                    if !emit(CleanupEvent::Node {
-                        name: name.clone(),
-                        path: child.clone(),
-                        kind: "directory",
-                        size,
-                        files: file_count,
-                        complete: true,
-                        partial: !completed,
-                    }) {
-                        cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-                        break;
-                    }
+                if !emit(CleanupEvent::Node {
+                    name: name.clone(),
+                    path: child.clone(),
+                    kind: "directory",
+                    size,
+                    files: file_count,
+                    complete: true,
+                    partial: !completed,
+                }) {
+                    cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+                    break;
                 }
             });
         }

@@ -9,8 +9,8 @@ use windows::Win32::Storage::FileSystem::{
     GetLogicalDrives, GetVolumeInformationW, SetVolumeLabelW,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_READ, KEY_WOW64_64KEY, REG_VALUE_TYPE,
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    KEY_WOW64_64KEY, REG_VALUE_TYPE,
 };
 
 use crate::error::{CoreError, Result};
@@ -96,7 +96,10 @@ fn drive_label(root: &str, name: &str) -> String {
 }
 
 fn wide_to_string(buffer: &[u16]) -> String {
-    let end = buffer.iter().position(|value| *value == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|value| *value == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
 }
 
@@ -124,11 +127,7 @@ fn volume_information(root: &str) -> (String, String, u32) {
     }
     (
         wide_to_string(&filesystem),
-        format!(
-            "{:04X}-{:04X}",
-            (serial >> 16) & 0xFFFF,
-            serial & 0xFFFF
-        ),
+        format!("{:04X}-{:04X}", (serial >> 16) & 0xFFFF, serial & 0xFFFF),
         max_component,
     )
 }
@@ -167,12 +166,14 @@ pub fn set_label(path: &str, label: &str) -> Result<()> {
 
     let cleaned = label.trim();
     if cleaned.chars().count() > 32 {
-        return Err(CoreError::bad_request("INVALID_LABEL", "卷标最多 32 个字符"));
+        return Err(CoreError::bad_request(
+            "INVALID_LABEL",
+            "卷标最多 32 个字符",
+        ));
     }
-    if cleaned
-        .chars()
-        .any(|c| c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
-    {
+    if cleaned.chars().any(|c| {
+        c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+    }) {
         return Err(CoreError::bad_request(
             "INVALID_LABEL",
             "卷标不能包含 \\ / : * ? \" < > |",
@@ -181,9 +182,8 @@ pub fn set_label(path: &str, label: &str) -> Result<()> {
 
     let wide_root = wide_path(&drive.path);
     let wide_label = wide_path(cleaned);
-    let renamed = unsafe {
-        SetVolumeLabelW(PCWSTR(wide_root.as_ptr()), PCWSTR(wide_label.as_ptr()))
-    };
+    let renamed =
+        unsafe { SetVolumeLabelW(PCWSTR(wide_root.as_ptr()), PCWSTR(wide_label.as_ptr())) };
     if let Err(error) = renamed {
         let code = error.code().0 as u32;
         let message = if code & 0xFFFF == 5 {
@@ -197,7 +197,8 @@ pub fn set_label(path: &str, label: &str) -> Result<()> {
     Ok(())
 }
 
-fn drive_space(root: &str) -> (u64, u64) {    let wide = wide_path(root);
+fn drive_space(root: &str) -> (u64, u64) {
+    let wide = wide_path(root);
     let mut free_to_caller = 0u64;
     let mut total = 0u64;
     let mut free = 0u64;
@@ -456,15 +457,7 @@ fn read_registry_string(subkey: &str, name: &str) -> Option<String> {
         return None;
     }
 
-    let units: Vec<u16> = buffer
-        .chunks_exact(2)
-        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-        .collect();
-    let end = units
-        .iter()
-        .position(|value| *value == 0)
-        .unwrap_or(units.len());
-    let name = String::from_utf16_lossy(&units[..end]).trim().to_string();
+    let name = crate::registry_text(&buffer);
     (!name.is_empty()).then_some(name)
 }
 

@@ -70,7 +70,7 @@ export function SettingsShortcuts() {
         detail="点击按键后按下新的组合键；Esc 取消，冲突的组合不会被保存"
       />
 
-      <div className="flex items-center justify-between gap-4 rounded-[10px] bg-mac-chrome px-3.5 py-2.5">
+      <div className="settings-card flex items-center justify-between gap-4 rounded-[10px] bg-mac-chrome px-3.5 py-2.5">
         <p className="text-[11.5px] leading-4 text-mac-muted">
           Esc、方向键、输入即选等固定按键不可修改；分区视图内的快捷键保持不变。
           纯字母组合会被「输入即选」占用，建议搭配 Ctrl 或 Alt。

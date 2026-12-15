@@ -13,8 +13,6 @@ import {
   SFCupAndHeatWavesFill,
   SFCurlybraces,
   SFEllipsisCurlybraces,
-  SFCylinderFill,
-  SFCylinderSplit1x2Fill,
   SFDocumentFill,
   SFExternaldriveFill,
   SFFilmFill,
@@ -39,7 +37,6 @@ import {
   siDotnet,
   siElixir,
   siElm,
-  siBlender,
   siErlang,
   siFishshell,
   siGit,
@@ -59,7 +56,6 @@ import {
   siMake,
   siNim,
   siNixos,
-  siMysql,
   siPhp,
   siPython,
   siR,
@@ -70,7 +66,6 @@ import {
   siShell,
   siSolidity,
   siTerraform,
-  siSqlite,
   siSvelte,
   siSwift,
   siTailwindcss,
@@ -84,9 +79,12 @@ import {
   siYaml,
 } from "simple-icons";
 import { Thumbnail } from "../components/files/Thumbnail";
+import { DOCX_EXTS } from "./previewFormats";
+import { DatabaseArt, DocumentArt, Zipper } from "../components/files/DocumentArt";
 import { FolderIcon } from "../components/files/FolderIcon";
 import { useLocationIcon } from "../hooks/useLocationIcon";
-import { useFolderHasContent } from "../hooks/useFolderState";
+import { useFolderState } from "../hooks/useFolderState";
+import { isArchivePath } from "./archivePath";
 import { isTransportStream } from "./fileTypes";
 
 type SFIcon = ComponentType<SFIconProps>;
@@ -302,6 +300,7 @@ const extVisuals: Record<string, FileVisual> = {
   rar: archive("rar"),
   "7z": archive("7z"),
   tar: archive("tar"),
+  tgz: archive("tgz"),
   gz: archive("gz"),
   bz2: archive("bz2"),
   xz: archive("xz"),
@@ -404,16 +403,6 @@ const extVisuals: Record<string, FileVisual> = {
   asm: doc("ASM", "#4a4f57"),
   s: doc("ASM", "#4a4f57"),
   ipynb: brand(siJupyter),
-
-  // Data and databases
-  sql: glyph(SFCylinderSplit1x2Fill, "#5aa9c9"),
-  sqlite: brand(siSqlite, "#4a9fc1"),
-  sqlite3: brand(siSqlite, "#4a9fc1"),
-  db: brand(siSqlite, "#4a9fc1"),
-  db3: brand(siSqlite, "#4a9fc1"),
-  mdb: brand(siMysql),
-  parquet: doc("PQ", "#1f7a8c"),
-  avro: doc("AV", "#1f7a8c"),
 
   // Configuration
   yaml: brand(siYaml),
@@ -726,7 +715,7 @@ const EMBLEM_FAMILIES: Array<{
     design: "database",
     color: "#2aa198",
     extensions: [
-      "db", "sqlite", "sqlite3", "db3", "mdb", "parquet", "sas7bdat", "hdf5", "h5",
+      "sql", "db", "sqlite", "sqlite3", "db3", "mdb", "accdb", "duckdb", "parquet", "sas7bdat", "hdf5", "h5",
       "avro", "orc", "arrow", "dta", "sav", "mat",
     ],
   },
@@ -1013,23 +1002,8 @@ function PageIcon({
   size: number;
   className?: string;
 }) {
-  // Shell icons are drawn at 0.86 of the box (they arrive pre-trimmed), so the
-  // generated page uses the same visual size — otherwise .md/.txt looked bigger.
-  const art = size * 0.86;
-  /** Keeps the page + badge composite the same footprint as a Shell icon. */
-  const inset = (size - art) / 2;
-  // Proportions copied from the Windows file icon family so a generated page
-  // lines up with the Office/PDF icons the Shell hands back.
-  const pageWidth = art * 0.82;
-  const pageHeight = art * 0.94;
-  const pageTop = inset + (art - pageHeight) / 2;
-  const fold = Math.max(3, Math.round(art * 0.2));
-  const badge = Math.round(art * 0.51);
-  const badgeLeft = inset + art * 0.06;
-  const radius = Math.max(2, Math.round(art * 0.06));
-  const line = Math.max(2, Math.round(art * 0.055));
-  const lineRight = art * 0.08;
-
+  const badge = size * (size < 24 ? 0.53 : 0.43);
+  const badgeLeft = size * 0.065;
   const fullLabel = visual.content.kind === "label" ? visual.content.text : "";
   /**
    * Badge text degrades gracefully with icon size: the list shows an Office-like
@@ -1074,74 +1048,23 @@ function PageIcon({
         );
 
   return (
-    <span
-      className={clsx("relative shrink-0", className)}
-      style={{
-        width: size,
-        height: size,
-        filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.16))",
-      }}
-    >
-      {/* Page */}
-      <span
-        className="absolute"
-        style={{
-          top: pageTop,
-          right: inset,
-          height: pageHeight,
-          width: pageWidth,
-          background: "#ffffff",
-          borderRadius: radius,
-          boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.22)",
-          clipPath: `polygon(0 0, calc(100% - ${fold}px) 0, 100% ${fold}px, 100% 100%, 0 100%)`,
-        }}
-      />
-
-      {/* Content hints, tinted with the badge colour */}
-      {[0.5, 0.62, 0.74].map((top, index) => (
-        <span
-          key={top}
-          className="absolute"
-          style={{
-            right: inset + lineRight,
-            top: pageTop + pageHeight * top,
-            width: pageWidth * [0.5, 0.4, 0.56][index],
-            height: line,
-            borderRadius: 999,
-            background: visual.background,
-            opacity: 0.16,
-          }}
-        />
-      ))}
-
-      {/* Folded corner */}
-      <span
-        className="absolute"
-        style={{
-          top: pageTop,
-          right: inset,
-          width: fold,
-          height: fold,
-          background: "#e9ebf0",
-          clipPath: "polygon(0 0, 100% 0, 100% 100%)",
-          borderTopRightRadius: radius,
-        }}
-      />
-
-      {/* Badge — Office places it vertically centred on the left edge.
-          Letter height stays constant across formats; the badge only grows
-          sideways by the width the text actually needs, so TS / JS / JSON /
-          JAVA read as one family instead of four different styles. */}
+    <DocumentArt size={size} className={className}>
+      {(size >= 24 || visual === documentVisual) && (
+        <svg className="absolute inset-0" width="100%" height="100%" viewBox="0 0 100 100">
+          <path d="M28 37H55M28 49H71M28 61H71M28 73H60" stroke="#a0aec0"
+            strokeWidth={size < 24 ? 6 : 3.5} strokeLinecap="round" opacity={visual === documentVisual ? 1 : 0.6} />
+        </svg>
+      )}
+      {visual !== documentVisual && (
       <span
         className="absolute grid place-items-center"
         style={{
           left: badgeLeft,
-          /* Office parks the badge a hair above the page centre. */
-          top: Math.round(pageTop + (pageHeight - badge) / 2 - badge * 0.05),
+          top: (size - badge) / 2 + size * 0.06,
           width: visual.content.kind === "label" ? labelWidth : badge,
           height: badge,
-          borderRadius: Math.max(3, Math.round(size * 0.13)),
-          background: visual.background,
+          borderRadius: badge * 0.22,
+          background: `linear-gradient(155deg, ${visual.background}, color-mix(in srgb, ${visual.background} 86%, black))`,
           boxShadow: "0 1px 2px rgba(0,0,0,0.22)",
         }}
       >
@@ -1168,7 +1091,8 @@ function PageIcon({
           </span>
         )}
       </span>
-    </span>
+      )}
+    </DocumentArt>
   );
 }
 
@@ -1238,97 +1162,13 @@ function ArchiveIcon({
   size: number;
   className?: string;
 }) {
-  const art = size * 0.86;
-  const inset = (size - art) / 2;
-  const pageWidth = art * 0.8;
-  const pageHeight = art * 0.94;
-  const pageLeft = inset + (art - pageWidth) / 2;
-  const pageTop = inset + (art - pageHeight) / 2;
-  const fold = Math.max(3, Math.round(art * 0.2));
-  const radius = Math.max(2, Math.round(art * 0.06));
-  const zipperX = pageLeft + pageWidth * 0.7;
-  const zipperTop = pageTop + pageHeight * 0.12;
-  const zipperHeight = pageHeight * 0.76;
-  const tooth = Math.max(1.2, art * 0.045);
-  const teeth = Math.max(3, Math.round(zipperHeight / (tooth * 2.1)));
-  const pull = Math.max(3, art * 0.14);
   return (
-    <span
-      className={clsx("relative shrink-0", className)}
-      style={{
-        width: size,
-        height: size,
-        filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.16))",
-      }}
-    >
-      {/* Page */}
-      <span
-        className="absolute bg-white"
-        style={{
-          left: pageLeft,
-          top: pageTop,
-          width: pageWidth,
-          height: pageHeight,
-          borderRadius: radius,
-          boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.22)",
-          clipPath: `polygon(0 0, calc(100% - ${fold}px) 0, 100% ${fold}px, 100% 100%, 0 100%)`,
-        }}
-      />
-      {/* Folded corner */}
-      <span
-        className="absolute bg-[#e8e8ec]"
-        style={{
-          left: pageLeft + pageWidth - fold,
-          top: pageTop,
-          width: fold,
-          height: fold,
-          clipPath: "polygon(0 0, 100% 100%, 0 100%)",
-          borderTopRightRadius: radius,
-        }}
-      />
-      {/* Zipper teeth, alternating either side of the stitch line */}
-      {Array.from({ length: teeth }, (_, index) => (
-        <span
-          key={index}
-          className="absolute rounded-[1px] bg-[#9a9aa0]"
-          style={{
-            left: zipperX + (index % 2 === 0 ? -tooth * 1.6 : 0),
-            top: zipperTop + index * (zipperHeight / teeth),
-            width: tooth * 1.6,
-            height: tooth,
-          }}
-        />
-      ))}
-      {/* Pull tab */}
-      <span
-        className="absolute rounded-[2px] bg-[#b9b9c0] shadow-[0_0.5px_1px_rgba(0,0,0,0.3)]"
-        style={{
-          left: zipperX - tooth * 0.8,
-          top: zipperTop - pull,
-          width: pull * 0.9,
-          height: pull,
-        }}
-      >
-        <span
-          className="absolute rounded-full bg-white"
-          style={{ inset: pull * 0.28 }}
-        />
-      </span>
-      {/* Type label */}
-      <span
-        className="absolute font-semibold leading-none text-[#8e8e93]"
-        style={{
-          left: pageLeft + pageWidth * 0.12,
-          top: pageTop + pageHeight * 0.8,
-          fontSize: Math.max(4.5, art * 0.13),
-          letterSpacing: "-0.02em",
-        }}
-      >
-        {visual.label}
-      </span>
-    </span>
+    <DocumentArt size={size} className={className}>
+      <Zipper size={size} label={visual.label} />
+    </DocumentArt>
   );
 }
+
 /**
  * Page with a drawn motif for a format family that is common enough to be
  * recognized at a glance: a typographic Aa, a disc, a database drum or a key.
@@ -1342,59 +1182,18 @@ function EmblemIcon({
   size: number;
   className?: string;
 }) {
-  const art = size * 0.86;
-  const inset = (size - art) / 2;
-  const pageWidth = art * 0.82;
-  const pageHeight = art * 0.94;
-  const pageTop = inset + (art - pageHeight) / 2;
-  const pageLeft = inset + art - pageWidth;
-  const fold = Math.max(3, Math.round(art * 0.2));
-  const radius = Math.max(2, Math.round(art * 0.06));
-  const centerX = pageLeft + pageWidth * 0.44;
-  const centerY = pageTop + pageHeight * 0.5;
-  const motif = art * 0.44;
+  const centerX = size / 2;
+  const centerY = size * 0.55;
+  const motif = size * 0.48;
 
   return (
-    <span
-      className={clsx("relative shrink-0", className)}
-      style={{
-        width: size,
-        height: size,
-        filter: "drop-shadow(0 1px 2px rgba(0,0,0,0.16))",
-      }}
-    >
-      {/* Page */}
-      <span
-        className="absolute bg-white"
-        style={{
-          left: pageLeft,
-          top: pageTop,
-          width: pageWidth,
-          height: pageHeight,
-          borderRadius: radius,
-          boxShadow: "inset 0 0 0 1px rgba(0,0,0,0.22)",
-          clipPath: `polygon(0 0, calc(100% - ${fold}px) 0, 100% ${fold}px, 100% 100%, 0 100%)`,
-        }}
-      />
-      {/* Folded corner */}
-      <span
-        className="absolute bg-[#e8e8ec]"
-        style={{
-          left: pageLeft + pageWidth - fold,
-          top: pageTop,
-          width: fold,
-          height: fold,
-          clipPath: "polygon(0 0, 100% 100%, 0 100%)",
-          borderTopRightRadius: radius,
-        }}
-      />
-
+    <DocumentArt size={size} className={className}>
       {visual.design === "font" && (
         <span
           className="absolute leading-none"
           style={{
-            left: pageLeft,
-            width: pageWidth - fold * 0.4,
+            left: 0,
+            width: size,
             textAlign: "center",
             top: centerY - motif * 0.55,
             color: visual.color,
@@ -1433,41 +1232,7 @@ function EmblemIcon({
         </>
       )}
 
-      {visual.design === "database" && (
-        <>
-          {/* Drum body: horizontal shade reads as a cylinder */}
-          <span
-            className="absolute"
-            style={{
-              left: centerX - motif / 2,
-              top: centerY - motif * 0.5 + motif * 0.17,
-              width: motif,
-              height: motif * 0.62,
-              background: `linear-gradient(90deg, color-mix(in srgb, ${visual.color} 72%, black), color-mix(in srgb, ${visual.color} 52%, white) 42%, color-mix(in srgb, ${visual.color} 72%, black))`,
-            }}
-          />
-          {[0, 1, 2].map((index) => (
-            <span
-              key={index}
-              className="absolute rounded-[50%]"
-              style={{
-                left: centerX - motif / 2,
-                top: centerY - motif * 0.5 + index * motif * 0.31,
-                width: motif,
-                height: motif * 0.34,
-                background:
-                  index === 0
-                    ? `linear-gradient(180deg, color-mix(in srgb, ${visual.color} 38%, white), ${visual.color})`
-                    : `linear-gradient(180deg, ${visual.color}, color-mix(in srgb, ${visual.color} 74%, black))`,
-                boxShadow:
-                  index === 0
-                    ? "inset 0 -1px 0 rgba(0,0,0,0.2), inset 0 1px 1px rgba(255,255,255,0.5)"
-                    : "inset 0 1px 0 rgba(255,255,255,0.45)",
-              }}
-            />
-          ))}
-        </>
-      )}
+      {visual.design === "database" && <DatabaseArt size={size} color={visual.color} />}
 
       {visual.design === "key" && (
         <>
@@ -1522,7 +1287,7 @@ function EmblemIcon({
           />
         </>
       )}
-    </span>
+    </DocumentArt>
   );
 }
 
@@ -1534,7 +1299,7 @@ function EmblemIcon({
  */
 const FORCE_GENERATED_ICON = new Set([
   // 7-Zip's shell icon is a low-res bitmap; the SF archive box reads better.
-  "7z",
+  "7z", "dotm",
   ...([
     "doc", "docx", "docm", "dotx", "rtf", "odt",
     "xls", "xlsx", "xlsm", "csv", "ods",
@@ -1626,13 +1391,14 @@ export function FileIcon({
     entry.path,
     entry.kind === "directory",
   );
-  const folderContent = useFolderHasContent(
-    entry.path,
-    entry.kind === "directory",
-  );
+  const directory = entry.kind === "directory";
+  const archive = directory && isArchivePath(entry.path);
+  const folder = useFolderState(entry.path, directory && !archive);
 
-  if (entry.kind === "directory") {
-    if (locationIcon) {
+  if (directory) {
+    const mark = folder?.access ?? (entry.readonly && !archive ? "readonly" :
+      entry.cloud ?? (entry.isLink ? "link" : undefined));
+    if (locationIcon && !mark) {
       return (
         <locationIcon.Icon
           size={size}
@@ -1640,6 +1406,7 @@ export function FileIcon({
           className={clsx(
             "shrink-0",
             selected ? "text-white" : locationIcon.tint,
+            entry.hidden && "hidden-entry-art",
             className,
           )}
         />
@@ -1649,7 +1416,9 @@ export function FileIcon({
       <FolderIcon
         size={size}
         selected={selected}
-        hasContent={folderContent !== false}
+        hasContent={folder?.hasContent}
+        mark={mark}
+        hidden={entry.hidden}
         className={className}
       />
     );
@@ -1676,9 +1445,11 @@ export function FileIcon({
 
   // A real preview beats the shell's type icon, which is only the fallback:
   // PDF, EPUB and Office documents are in both lists.
-  if (thumbnailUrl) {
-    return <Thumbnail url={thumbnailUrl} size={size} fallback={shell ?? base} />;
-  }
-
-  return shell ?? base;
+  const artwork = thumbnailUrl
+    ? <Thumbnail key={thumbnailUrl} url={thumbnailUrl} size={size} fallback={shell ?? base}
+        wordPath={DOCX_EXTS.has(entry.ext) && entry.size <= 12 * 1024 * 1024 && !entry.cloud && !isArchivePath(entry.path) ? entry.path : undefined} />
+    : shell ?? base;
+  return entry.hidden
+    ? <span className="hidden-entry-art grid place-items-center" title="隐藏文件">{artwork}</span>
+    : artwork;
 }

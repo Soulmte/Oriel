@@ -5,6 +5,7 @@
 //! accepts the ids of candidates it can recompute, so this module stays a
 //! narrow tool instead of becoming an unrestricted delete endpoint.
 
+use crate::wide;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,20 +15,20 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER,
-    ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, STILL_ACTIVE,
+    CloseHandle, GetLastError, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_ITEMS,
+    ERROR_SUCCESS, STILL_ACTIVE,
 };
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteKeyW, RegDeleteTreeW, RegEnumKeyExW, RegOpenKeyExW,
-    RegQueryValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY,
-    REG_DWORD, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+    RegCloseKey, RegDeleteKeyW, RegDeleteTreeW, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, REG_DWORD,
+    REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Shell::{
-    IsUserAnAdmin, ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_NOCLOSEPROCESS,
+    IsUserAnAdmin, ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -176,7 +177,7 @@ pub fn list(with_sizes: bool) -> AppList {
         let Some(key) = open_key(hive, base) else {
             continue;
         };
-        for subkey in subkeys(key) {
+        for subkey in subkeys(key.0) {
             let path = format!("{base}\\{subkey}");
             if let Some(app) = read_app(hive, &path) {
                 if seen.insert(app.id.to_ascii_lowercase()) {
@@ -184,7 +185,6 @@ pub fn list(with_sizes: bool) -> AppList {
                 }
             }
         }
-        close_key(key);
     }
 
     if with_sizes {
@@ -233,8 +233,7 @@ fn size_cache() -> &'static Mutex<HashMap<String, SizeEntry>> {
 }
 
 fn size_key(path: &str) -> String {
-    path.trim_end_matches(|character: char| character == '\\' || character == '/')
-        .to_ascii_lowercase()
+    path.trim_end_matches(['\\', '/']).to_ascii_lowercase()
 }
 
 fn cached_size(path: &str) -> Option<(u64, bool)> {
@@ -354,8 +353,7 @@ pub fn measure_sizes(ids: &[String]) -> HashMap<String, AppSizeInfo> {
         return out;
     }
 
-    let slots: Vec<Mutex<Option<(u64, bool)>>> =
-        pending.iter().map(|_| Mutex::new(None)).collect();
+    let slots: Vec<Mutex<Option<(u64, bool)>>> = pending.iter().map(|_| Mutex::new(None)).collect();
     let cursor = AtomicUsize::new(0);
     let deadline = Instant::now() + SIZE_REQUEST_BUDGET;
 
@@ -439,16 +437,13 @@ pub fn launch(id: &str, quiet: bool) -> Result<Option<u32>> {
     let expanded = expand_env(raw.trim());
     let (program, arguments) = split_command(&expanded);
     if program.trim().is_empty() {
-        return Err(CoreError::bad_request(
-            "NO_UNINSTALLER",
-            "无法解析卸载命令",
-        ));
+        return Err(CoreError::bad_request("NO_UNINSTALLER", "无法解析卸载命令"));
     }
     let arguments = normalize_msiexec(&program, &arguments);
 
-    let verb = to_wide("open");
-    let program_w = to_wide(&program);
-    let arguments_w = to_wide(&arguments);
+    let verb = wide("open");
+    let program_w = wide(&program);
+    let arguments_w = wide(&arguments);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -483,8 +478,8 @@ pub fn process_state(pid: u32) -> Option<bool> {
         match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
             Ok(handle) => {
                 let mut code = 0u32;
-                let alive = GetExitCodeProcess(handle, &mut code).is_ok()
-                    && code == STILL_ACTIVE.0 as u32;
+                let alive =
+                    GetExitCodeProcess(handle, &mut code).is_ok() && code == STILL_ACTIVE.0 as u32;
                 let _ = CloseHandle(handle);
                 Some(alive)
             }
@@ -510,9 +505,9 @@ pub fn leftovers(id: &str) -> Result<LeftoverReport> {
     let app = find_app(id)?;
     let foreign = foreign_locations(&app);
     let candidates = build_candidates(&app, true, &foreign);
-    let total = candidates
-        .iter()
-        .fold(0u64, |sum, candidate| sum.saturating_add(candidate.item.size));
+    let total = candidates.iter().fold(0u64, |sum, candidate| {
+        sum.saturating_add(candidate.item.size)
+    });
 
     Ok(LeftoverReport {
         app,
@@ -673,8 +668,8 @@ fn uninstall_roots() -> Vec<(Hive, &'static str)> {
 }
 
 fn find_app(id: &str) -> Result<InstalledApp> {
-    let (hive, path) = parse_app_id(id)
-        .ok_or_else(|| CoreError::bad_request("INVALID_APP", "应用标识无效"))?;
+    let (hive, path) =
+        parse_app_id(id).ok_or_else(|| CoreError::bad_request("INVALID_APP", "应用标识无效"))?;
     if let Some(app) = read_app(hive, &path) {
         return Ok(app);
     }
@@ -710,15 +705,14 @@ fn parse_app_id(id: &str) -> Option<(Hive, String)> {
     let hive = Hive::from_id(hive)?;
     let lower = path.to_ascii_lowercase();
     let inside = lower.starts_with("software\\microsoft\\windows\\currentversion\\uninstall\\")
-        || lower.starts_with("software\\wow6432node\\microsoft\\windows\\currentversion\\uninstall\\");
+        || lower
+            .starts_with("software\\wow6432node\\microsoft\\windows\\currentversion\\uninstall\\");
     inside.then(|| (hive, path.to_string()))
 }
 
 fn read_app(hive: Hive, key_path: &str) -> Option<InstalledApp> {
     let key = open_key(hive, key_path)?;
-    let app = read_values(hive, key_path, key);
-    close_key(key);
-    app
+    read_values(hive, key_path, key.0)
 }
 
 fn read_values(hive: Hive, key_path: &str, key: HKEY) -> Option<InstalledApp> {
@@ -737,8 +731,7 @@ fn read_values(hive: Hive, key_path: &str, key: HKEY) -> Option<InstalledApp> {
     }
 
     let uninstall_string = read_string(key, "UninstallString").unwrap_or_default();
-    let quiet_uninstall_string =
-        read_string(key, "QuietUninstallString").unwrap_or_default();
+    let quiet_uninstall_string = read_string(key, "QuietUninstallString").unwrap_or_default();
     let mut install_location = read_string(key, "InstallLocation")
         .map(|value| clean_path(&value))
         .unwrap_or_default();
@@ -822,15 +815,9 @@ fn build_candidates(app: &InstalledApp, measure: bool, foreign: &[String]) -> Ve
         for base in ["SOFTWARE", "SOFTWARE\\WOW6432Node"] {
             for variant in &variants {
                 for publisher in &publishers {
-                    registry_paths.push((
-                        target_hive,
-                        format!("{base}\\{publisher}\\{variant}"),
-                    ));
+                    registry_paths.push((target_hive, format!("{base}\\{publisher}\\{variant}")));
                     if let Some(short) = strip_prefix_ci(variant, publisher) {
-                        registry_paths.push((
-                            target_hive,
-                            format!("{base}\\{publisher}\\{short}"),
-                        ));
+                        registry_paths.push((target_hive, format!("{base}\\{publisher}\\{short}")));
                     }
                 }
                 registry_paths.push((target_hive, format!("{base}\\{variant}")));
@@ -842,7 +829,6 @@ fn build_candidates(app: &InstalledApp, measure: bool, foreign: &[String]) -> Ve
             add_registry(target_hive, path);
         }
     }
-    drop(add_registry);
 
     for path in file_candidates(app) {
         let item_id = format!("path|{}", path.to_ascii_lowercase());
@@ -1011,15 +997,9 @@ fn accept_paths(raw: Vec<String>) -> Vec<String> {
 /// Refuses drive roots, system folders and user-profile roots even if an app's
 /// own metadata points at them.
 fn is_safe_leftover_path(path: &str) -> bool {
-    let lower = path
-        .trim_end_matches(|character: char| character == '\\' || character == '/')
-        .to_ascii_lowercase();
+    let lower = path.trim_end_matches(['\\', '/']).to_ascii_lowercase();
     let bytes = lower.as_bytes();
-    if bytes.len() < 4
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || bytes[2] != b'\\'
-    {
+    if bytes.len() < 4 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || bytes[2] != b'\\' {
         return false;
     }
     let rest = &lower[3..];
@@ -1058,7 +1038,7 @@ fn is_safe_leftover_path(path: &str) -> bool {
     .filter_map(|key| env_path(key))
     .map(|root| trim_path(&root).to_ascii_lowercase())
     .collect();
-    if roots.iter().any(|root| lower == *root) {
+    if roots.contains(&lower) {
         return false;
     }
 
@@ -1086,7 +1066,8 @@ fn is_safe_leftover_path(path: &str) -> bool {
         }
     }
 
-    if let Some(local) = env_path("LOCALAPPDATA").map(|root| trim_path(&root).to_ascii_lowercase()) {
+    if let Some(local) = env_path("LOCALAPPDATA").map(|root| trim_path(&root).to_ascii_lowercase())
+    {
         for child in ["programs", "microsoft", "packages", "temp"] {
             if lower == format!("{local}\\{child}") {
                 return false;
@@ -1105,7 +1086,8 @@ fn is_safe_leftover_path(path: &str) -> bool {
             return false;
         }
     }
-    if let Some(profile) = env_path("USERPROFILE").map(|root| trim_path(&root).to_ascii_lowercase()) {
+    if let Some(profile) = env_path("USERPROFILE").map(|root| trim_path(&root).to_ascii_lowercase())
+    {
         for child in [
             "desktop",
             "documents",
@@ -1153,13 +1135,9 @@ fn foreign_locations(app: &InstalledApp) -> Vec<String> {
 }
 
 fn is_shared_path(path: &str, foreign: &[String]) -> bool {
-    let lower = path
-        .trim_end_matches(|character: char| character == '\\' || character == '/')
-        .to_ascii_lowercase();
+    let lower = path.trim_end_matches(['\\', '/']).to_ascii_lowercase();
     foreign.iter().any(|other| {
-        let other = other
-            .trim_end_matches(|character: char| character == '\\' || character == '/')
-            .to_ascii_lowercase();
+        let other = other.trim_end_matches(['\\', '/']).to_ascii_lowercase();
         !other.is_empty()
             && (other == lower
                 || lower.starts_with(&format!("{other}\\"))
@@ -1189,13 +1167,7 @@ fn walk(directory: &str, deadline: Instant, size: &mut u64, files: &mut u64, par
         }
         if item.is_dir() {
             *files += 1;
-            walk(
-                &join(directory, &item.name),
-                deadline,
-                size,
-                files,
-                partial,
-            );
+            walk(&join(directory, &item.name), deadline, size, files, partial);
         } else {
             *size = size.saturating_add(item.size);
             *files += 1;
@@ -1204,7 +1176,7 @@ fn walk(directory: &str, deadline: Instant, size: &mut u64, files: &mut u64, par
 }
 
 fn delete_registry(hive: Hive, path: &str) -> std::result::Result<(), String> {
-    let wide = to_wide(path);
+    let wide = wide(path);
     let status = unsafe { RegDeleteTreeW(hive.root(), PCWSTR(wide.as_ptr())) };
     // ERROR_FILE_NOT_FOUND simply means the key is already gone.
     if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
@@ -1227,8 +1199,19 @@ fn registry_error(code: u32) -> String {
     }
 }
 
-fn open_key(hive: Hive, path: &str) -> Option<HKEY> {
-    let wide = to_wide(path);
+struct RegistryKey(HKEY);
+
+impl Drop for RegistryKey {
+    fn drop(&mut self) {
+        // Only handles returned by a successful RegOpenKeyExW are owned here.
+        unsafe {
+            let _ = RegCloseKey(self.0);
+        }
+    }
+}
+
+fn open_key(hive: Hive, path: &str) -> Option<RegistryKey> {
+    let wide = wide(path);
     let mut key = HKEY::default();
     let status = unsafe {
         RegOpenKeyExW(
@@ -1239,23 +1222,11 @@ fn open_key(hive: Hive, path: &str) -> Option<HKEY> {
             &mut key,
         )
     };
-    (status == ERROR_SUCCESS && !key.is_invalid()).then_some(key)
+    (status == ERROR_SUCCESS && !key.is_invalid()).then(|| RegistryKey(key))
 }
 
 fn key_exists(hive: Hive, path: &str) -> bool {
-    match open_key(hive, path) {
-        Some(key) => {
-            close_key(key);
-            true
-        }
-        None => false,
-    }
-}
-
-fn close_key(key: HKEY) {
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
+    open_key(hive, path).is_some()
 }
 
 fn subkeys(key: HKEY) -> Vec<String> {
@@ -1286,7 +1257,7 @@ fn subkeys(key: HKEY) -> Vec<String> {
 }
 
 fn read_raw(key: HKEY, name: Option<&str>) -> Option<(REG_VALUE_TYPE, Vec<u8>)> {
-    let wide = name.map(to_wide);
+    let wide = name.map(wide);
     let pointer = wide
         .as_ref()
         .map(|value| PCWSTR(value.as_ptr()))
@@ -1323,42 +1294,22 @@ fn read_string(key: HKEY, name: &str) -> Option<String> {
     if kind != REG_SZ && kind != REG_EXPAND_SZ {
         return None;
     }
-    let decode = || {
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        let end = units.iter().position(|value| *value == 0).unwrap_or(units.len());
-        String::from_utf16_lossy(&units[..end]).trim().to_string()
-    };
-    let value = if kind == REG_EXPAND_SZ {
-        expand_env(&decode())
-    } else {
-        decode()
-    };
+    let mut value = crate::registry_text(&bytes);
+    if kind == REG_EXPAND_SZ {
+        value = expand_env(&value);
+    }
     (!value.is_empty()).then_some(value)
 }
 
 fn read_u32(key: HKEY, name: &str) -> Option<u32> {
     let (kind, bytes) = read_raw(key, Some(name))?;
     if kind == REG_DWORD && bytes.len() >= 4 {
-        return Some(u32::from_le_bytes([
-            bytes[0], bytes[1], bytes[2], bytes[3],
-        ]));
+        return Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
     }
     if kind == REG_SZ || kind == REG_EXPAND_SZ {
-        let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-            .collect();
-        let end = units.iter().position(|value| *value == 0).unwrap_or(units.len());
-        return String::from_utf16_lossy(&units[..end]).trim().parse().ok();
+        return crate::registry_text(&bytes).parse().ok();
     }
     None
-}
-
-fn to_wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn env_path(key: &str) -> Option<String> {
@@ -1372,7 +1323,7 @@ fn expand_env(value: &str) -> String {
     if !value.contains('%') {
         return value.to_string();
     }
-    let source = to_wide(value);
+    let source = wide(value);
     unsafe {
         let needed = ExpandEnvironmentStringsW(PCWSTR(source.as_ptr()), None);
         if needed == 0 || needed > 32768 {
@@ -1400,15 +1351,18 @@ fn trim_path(value: &str) -> String {
 }
 
 fn leaf_name(path: &str) -> String {
-    path.trim_end_matches(|character: char| character == '\\' || character == '/')
-        .rsplit(|character| character == '\\' || character == '/')
+    path.trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
         .next()
         .unwrap_or(path)
         .to_string()
 }
 
 fn format_install_date(value: &str) -> String {
-    let digits: String = value.chars().filter(|character| character.is_ascii_digit()).collect();
+    let digits: String = value
+        .chars()
+        .filter(|character| character.is_ascii_digit())
+        .collect();
     if digits.len() == 8 {
         return format!("{}-{}-{}", &digits[0..4], &digits[4..6], &digits[6..8]);
     }
@@ -1418,8 +1372,12 @@ fn format_install_date(value: &str) -> String {
 fn icon_path(value: &str) -> String {
     let trimmed = value.trim();
     let without_index = match trimmed.rsplit_once(',') {
-        Some((head, index)) if !index.trim().is_empty()
-            && index.trim().chars().all(|character| character.is_ascii_digit() || character == '-') =>
+        Some((head, index))
+            if !index.trim().is_empty()
+                && index
+                    .trim()
+                    .chars()
+                    .all(|character| character.is_ascii_digit() || character == '-') =>
         {
             head
         }
@@ -1450,7 +1408,7 @@ fn derived_location(uninstall: &str) -> String {
         .map(|parent| {
             parent
                 .to_string_lossy()
-                .trim_end_matches(|character: char| character == '\\' || character == '/')
+                .trim_end_matches(['\\', '/'])
                 .to_string()
         })
         .unwrap_or_default()
@@ -1480,10 +1438,7 @@ fn split_command(raw: &str) -> (String, String) {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix('"') {
         if let Some(end) = rest.find('"') {
-            return (
-                rest[..end].to_string(),
-                rest[end + 1..].trim().to_string(),
-            );
+            return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
         }
         return (rest.trim().to_string(), String::new());
     }
@@ -1555,8 +1510,7 @@ fn find_version_suffix(value: &str) -> Option<usize> {
                 .unwrap_or(token);
             let first = stem.chars().next().unwrap_or(' ');
             let version_like = first.is_ascii_digit()
-                && (stem.contains('.')
-                    || stem.chars().all(|character| character.is_ascii_digit()));
+                && (stem.contains('.') || stem.chars().all(|character| character.is_ascii_digit()));
             if version_like || stem.to_ascii_lowercase().starts_with("version") {
                 return Some(space);
             }
@@ -1571,9 +1525,7 @@ fn find_version_suffix(value: &str) -> Option<usize> {
 
 fn push_unique(out: &mut Vec<String>, value: &str) {
     let value = value.trim().trim_matches('"').trim();
-    let value = value
-        .trim_end_matches(|character: char| character == '-' || character == ',' || character == ' ')
-        .trim();
+    let value = value.trim_end_matches(['-', ',', ' ']).trim();
     if value.len() < 2 {
         return;
     }
@@ -1650,9 +1602,17 @@ fn publisher_aliases(value: &str) -> Vec<String> {
         push_unique(&mut out, &normalized);
     }
 
-    const BLOCKED: &[&str] = &["microsoft", "microsoft corporation", "windows", "common files"];
+    const BLOCKED: &[&str] = &[
+        "microsoft",
+        "microsoft corporation",
+        "windows",
+        "common files",
+    ];
     out.retain(|value| {
-        value.len() >= 2 && !BLOCKED.iter().any(|blocked| value.eq_ignore_ascii_case(blocked))
+        value.len() >= 2
+            && !BLOCKED
+                .iter()
+                .any(|blocked| value.eq_ignore_ascii_case(blocked))
     });
     out
 }
@@ -1678,8 +1638,9 @@ fn normalize_publisher(value: &str) -> String {
 
     let mut name = value.trim().to_string();
     loop {
-        let trimmed = name
-            .trim_end_matches(|character: char| character == '.' || character == ',' || character.is_whitespace());
+        let trimmed = name.trim_end_matches(|character: char| {
+            character == '.' || character == ',' || character.is_whitespace()
+        });
         let lower = trimmed.to_ascii_lowercase();
         let suffix = SUFFIXES.iter().find(|suffix| {
             lower == **suffix
@@ -1699,7 +1660,9 @@ fn normalize_publisher(value: &str) -> String {
     }
 
     let trimmed = name
-        .trim_end_matches(|character: char| character == '.' || character == ',' || character.is_whitespace())
+        .trim_end_matches(|character: char| {
+            character == '.' || character == ',' || character.is_whitespace()
+        })
         .trim();
     if trimmed.len() >= 2 {
         trimmed.to_string()
@@ -1716,7 +1679,7 @@ fn strip_prefix_ci(value: &str, prefix: &str) -> Option<String> {
     }
     let rest = value
         .get(prefix.len()..)?
-        .trim_start_matches(|character: char| character == ' ' || character == '-' || character == ':')
+        .trim_start_matches([' ', '-', ':'])
         .trim();
     (rest.len() >= 3 && is_specific_variant(rest)).then(|| rest.to_string())
 }

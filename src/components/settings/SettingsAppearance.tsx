@@ -7,29 +7,19 @@ import {
 import { useExplorer } from "../../store/explorer";
 import { useAppTheme } from "../app/ThemeProvider";
 import {
-  ACCENTS,
-  COLUMN_WIDTH_RANGE,
-  DENSITY_LABELS,
   FONT_LABELS,
   fontStackFor,
-  GALLERY_ITEM_RANGE,
   GLASS_LABELS,
-  GRID_ICON_RANGE,
-  GRID_SIZE_LABELS,
-  gridMetricsFor,
-  LIST_ROW_RANGE,
   SCALES,
 } from "../../lib/appearance";
 import { AccentPicker } from "./AccentPicker";
 import type {
-  AccentKey,
   GlassLevel,
-  GridSize,
-  ListDensity,
   UiScale,
 } from "../../lib/appearance";
 import { SFArrowCounterclockwise } from "sf-symbols-lib/dualtone";
 import { FontPicker } from "./FontPicker";
+import { ViewSizeControls } from "./ViewSizeControls";
 import {
   SETTINGS_BUTTON,
   SEGMENT_CLASS,
@@ -41,14 +31,7 @@ import {
 } from "./shared";
 
 const SCALE_KEYS = SCALES.map((item) => item.value);
-const GRID_KEYS: GridSize[] = ["sm", "md", "lg"];
-const DENSITY_KEYS: ListDensity[] = ["compact", "comfortable", "spacious"];
 const GLASS_KEYS: GlassLevel[] = ["off", "normal", "strong"];
-const RANGE_CLASS =
-  "h-2 w-44 cursor-pointer appearance-none rounded-full bg-black/[0.09] dark:bg-white/[0.14] " +
-  "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full " +
-  "[&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-mac-blue " +
-  "[&::-webkit-slider-thumb]:shadow-[0_1px_2px_rgba(0,0,0,0.25)]";
 
 export function SettingsAppearance() {
   const { theme, setTheme } = useAppTheme();
@@ -61,7 +44,7 @@ export function SettingsAppearance() {
     <>
       <SettingsPageHeader
         title="外观"
-        detail="主题、强调色、显示缩放与网格密度，改动立即生效并记住"
+        detail="主题、强调色、界面缩放与各视图大小，改动立即生效并记住"
       />
 
       <SettingsSection title="主题">
@@ -96,12 +79,7 @@ export function SettingsAppearance() {
           </ToggleButtonGroup>
         </SettingsRow>
 
-        <SettingsRow
-          title="强调色"
-          detail="选中项、按钮、进度条与文件夹图标都跟着它走，也可以选渐变"
-        >
-          <AccentPicker />
-        </SettingsRow>
+        <AccentPicker />
       </SettingsSection>
 
       <SettingsSection title="显示">
@@ -130,170 +108,14 @@ export function SettingsAppearance() {
             ))}
           </ToggleButtonGroup>
         </SettingsRow>
-
-        <SettingsRow
-          title="网格图标大小"
-          detail={`图标 ${appearance.gridIconSize}px · 格子 ${gridMetricsFor(appearance.gridIconSize).itemWidth}×${gridMetricsFor(appearance.gridIconSize).itemHeight}（Ctrl + 滚轮可微调）`}
-        >
-          <div className="flex flex-col items-end gap-2">
-            <ToggleButtonGroup
-              aria-label="网格图标大小"
-              selectionMode="single"
-              disallowEmptySelection
-              selectedKeys={[appearance.gridSize]}
-              onSelectionChange={(keys) => {
-                const next = Array.from(keys)[0];
-                if (next === "sm" || next === "md" || next === "lg") {
-                  setAppearance("gridSize", next);
-                }
-              }}
-              size="sm"
-              className={SEGMENT_TRACK}
-            >
-              {GRID_KEYS.map((key) => (
-                <ToggleButton key={key} id={key} className={SEGMENT_CLASS}>
-                  {GRID_SIZE_LABELS[key]}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-            <input
-              type="range"
-              aria-label="网格图标尺寸"
-              min={GRID_ICON_RANGE.min}
-              max={GRID_ICON_RANGE.max}
-              step={GRID_ICON_RANGE.step}
-              value={appearance.gridIconSize}
-              onChange={(event) =>
-                setAppearance("gridIconSize", Number(event.target.value))
-              }
-              className={RANGE_CLASS}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="列表密度"
-          detail={`列表视图的行高，当前 ${appearance.listRowHeight}px（Ctrl + 滚轮可微调）`}
-        >
-          <div className="flex flex-col items-end gap-2">
-            <ToggleButtonGroup
-              aria-label="列表密度"
-              selectionMode="single"
-              disallowEmptySelection
-              selectedKeys={[appearance.density]}
-              onSelectionChange={(keys) => {
-                const next = Array.from(keys)[0];
-                if (next === "compact" || next === "comfortable" || next === "spacious") {
-                  setAppearance("density", next);
-                }
-              }}
-              size="sm"
-              className={SEGMENT_TRACK}
-            >
-              {DENSITY_KEYS.map((key) => (
-                <ToggleButton key={key} id={key} className={SEGMENT_CLASS}>
-                  {DENSITY_LABELS[key]}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-            <input
-              type="range"
-              aria-label="列表行高"
-              min={LIST_ROW_RANGE.min}
-              max={LIST_ROW_RANGE.max}
-              step={LIST_ROW_RANGE.step}
-              value={appearance.listRowHeight}
-              onChange={(event) =>
-                setAppearance("listRowHeight", Number(event.target.value))
-              }
-              className={RANGE_CLASS}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          title="画廊卡片大小"
-          detail={`底部胶片条的卡片宽度，当前 ${appearance.galleryItemWidth}px（Ctrl + 滚轮可微调）`}
-        >
-          <input
-            type="range"
-            aria-label="画廊卡片宽度"
-            min={GALLERY_ITEM_RANGE.min}
-            max={GALLERY_ITEM_RANGE.max}
-            step={GALLERY_ITEM_RANGE.step}
-            value={appearance.galleryItemWidth}
-            onChange={(event) =>
-              setAppearance("galleryItemWidth", Number(event.target.value))
-            }
-            className={RANGE_CLASS}
-          />
-        </SettingsRow>
-        <SettingsRow
-          title="分栏宽度"
-          detail={`分栏视图的单列宽度，当前 ${appearance.columnWidth}px（Ctrl + 滚轮可微调）`}
-        >
-          <input
-            type="range"
-            aria-label="分栏宽度"
-            min={COLUMN_WIDTH_RANGE.min}
-            max={COLUMN_WIDTH_RANGE.max}
-            step={COLUMN_WIDTH_RANGE.step}
-            value={appearance.columnWidth}
-            onChange={(event) =>
-              setAppearance("columnWidth", Number(event.target.value))
-            }
-            className={RANGE_CLASS}
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          title="字体"
-          detail="从本机已安装的字体中选择；预设项之外的名字会带上中文回退字体"
-        >
-          <div className="flex items-center gap-2">
-            <span
-              className="hidden text-[13px] text-mac-muted sm:inline"
-              style={{
-                fontFamily:
-                  fontStackFor(appearance.fontFamily, appearance.customFont) ||
-                  undefined,
-              }}
-            >
-              中文示例 Aa 123
-            </span>
-            <FontPicker
-              family={
-                appearance.fontFamily === "custom" ? appearance.customFont : ""
-              }
-              label={
-                appearance.fontFamily === "custom" && appearance.customFont
-                  ? appearance.customFont
-                  : FONT_LABELS[appearance.fontFamily]
-              }
-              onChange={(family) => {
-                setAppearance("customFont", family);
-                setAppearance("fontFamily", "custom");
-              }}
-            />
-            {appearance.fontFamily !== "system" && (
-              <button
-                type="button"
-                className={SETTINGS_BUTTON}
-                onClick={() => setAppearance("fontFamily", "system")}
-              >
-                默认
-              </button>
-            )}
-          </div>
-        </SettingsRow>
       </SettingsSection>
 
-      <SettingsSection title="字体预设">
-        <SettingsRow
-          title="预设字体栈"
-          detail="系统默认使用 SF Pro / Segoe UI / 苹方 的优先栈"
-        >
+      <SettingsSection title="界面字体">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
           <ToggleButtonGroup
             aria-label="字体预设"
             selectionMode="single"
+            disallowEmptySelection
             selectedKeys={
               appearance.fontFamily === "custom" ? [] : [appearance.fontFamily]
             }
@@ -316,8 +138,25 @@ export function SettingsAppearance() {
               等宽
             </ToggleButton>
           </ToggleButtonGroup>
-        </SettingsRow>
+          <FontPicker
+            family={appearance.fontFamily === "custom" ? appearance.customFont : ""}
+            label={appearance.fontFamily === "custom" ? appearance.customFont : "选择本机字体…"}
+            onChange={family => {
+              setAppearance("customFont", family);
+              setAppearance("fontFamily", "custom");
+            }}
+          />
+        </div>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 px-3.5 py-3">
+          <span className="min-w-0 truncate text-[15px] leading-6 text-mac-text"
+            style={{ fontFamily: fontStackFor(appearance.fontFamily, appearance.customFont) || undefined }}>
+            项目文稿 · Typography 0123
+          </span>
+          <span className="text-[11.5px] text-mac-muted">{FONT_LABELS[appearance.fontFamily]}</span>
+        </div>
       </SettingsSection>
+
+      <ViewSizeControls />
 
       <SettingsSection title="细节">
         <SettingsRow

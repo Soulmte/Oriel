@@ -362,7 +362,7 @@ export function SettingsContextMenu() {
         )}
 
         {mode === "canvas" && (
-          <p className="mt-6 rounded-[10px] bg-mac-chrome px-3.5 py-2.5 text-[12px] leading-5 text-mac-muted">
+          <p className="settings-card mt-6 rounded-[10px] bg-mac-chrome px-3.5 py-2.5 text-[12px] leading-5 text-mac-muted">
             空白处菜单只有应用自己的命令，没有系统扩展项；系统菜单跟着选中的文件/文件夹走。
           </p>
         )}

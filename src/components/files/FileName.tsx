@@ -130,10 +130,10 @@ function middleTruncate(
     if (second !== "" && tailWidth + tokenWidth > limit) break;
     if (second === "" && tokenWidth > limit) {
       // Keep the tail of an oversized token; it ends with the extension.
-      for (let index = token.length - 1; index >= 0; index -= 1) {
-        const charWidth = widthOf(context, token[index]);
+      for (const char of Array.from(token).reverse()) {
+        const charWidth = widthOf(context, char);
         if (tailWidth + charWidth > limit) break;
-        second = token[index] + second;
+        second = char + second;
         tailWidth += charWidth;
       }
       end -= 1;

@@ -1,3 +1,4 @@
+use super::blocking;
 use axum::body::Body;
 use axum::extract::Query;
 use axum::http::{header, StatusCode};
@@ -69,7 +70,10 @@ pub struct UpdateQuery {
 fn ids_of(body: IdsBody) -> Result<Vec<String>, CoreError> {
     let ids = body.ids.unwrap_or_default();
     if ids.is_empty() {
-        return Err(CoreError::bad_request("INVALID_BODY", "没有选中要操作的项目"));
+        return Err(CoreError::bad_request(
+            "INVALID_BODY",
+            "没有选中要操作的项目",
+        ));
     }
     Ok(ids)
 }
@@ -77,9 +81,7 @@ fn ids_of(body: IdsBody) -> Result<Vec<String>, CoreError> {
 pub async fn thumbnail(Query(query): Query<PathQuery>) -> ApiResult<Response> {
     let target = paths::normalize_path(query.path.as_deref())?;
     let size = thumbs::normalize_size(query.size);
-    let bytes = tokio::task::spawn_blocking(move || thumbs::thumbnail(&target, size))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let bytes = blocking(move || thumbs::thumbnail(&target, size)).await??;
 
     Response::builder()
         .status(StatusCode::OK)
@@ -91,32 +93,24 @@ pub async fn thumbnail(Query(query): Query<PathQuery>) -> ApiResult<Response> {
 }
 
 pub async fn recycle_list() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(recycle::list)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(recycle::list).await?;
     Ok(Json(json!(list)))
 }
 
 pub async fn recycle_restore(Json(body): Json<IdsBody>) -> ApiResult<Json<Value>> {
     let ids = ids_of(body)?;
-    let (restored, skipped) = tokio::task::spawn_blocking(move || recycle::restore(&ids))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let (restored, skipped) = blocking(move || recycle::restore(&ids)).await?;
     Ok(Json(json!({ "restored": restored, "skipped": skipped })))
 }
 
 pub async fn recycle_purge(Json(body): Json<IdsBody>) -> ApiResult<Json<Value>> {
     let ids = ids_of(body)?;
-    let (purged, skipped) = tokio::task::spawn_blocking(move || recycle::purge(&ids))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let (purged, skipped) = blocking(move || recycle::purge(&ids)).await?;
     Ok(Json(json!({ "purged": purged, "skipped": skipped })))
 }
 
 pub async fn recycle_empty() -> ApiResult<Json<Value>> {
-    let (purged, skipped) = tokio::task::spawn_blocking(recycle::empty)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let (purged, skipped) = blocking(recycle::empty).await?;
     Ok(Json(json!({ "purged": purged, "skipped": skipped })))
 }
 
@@ -124,9 +118,7 @@ pub async fn extract_archive(Json(body): Json<ExtractBody>) -> ApiResult<Json<Va
     let path = body.path.unwrap_or_default();
     let target = paths::normalize_path(body.target.as_deref())?;
     let policy = body.policy.unwrap_or_else(|| "skip".to_string());
-    let extracted = tokio::task::spawn_blocking(move || archive::extract(&path, &target, &policy))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let extracted = blocking(move || archive::extract(&path, &target, &policy)).await??;
     Ok(Json(json!({ "extracted": extracted })))
 }
 
@@ -143,37 +135,23 @@ pub async fn create_archive(Json(body): Json<CreateArchiveBody>) -> ApiResult<Js
     let format = body.format.unwrap_or_else(|| "zip".to_string());
     let password = body.password.unwrap_or_default();
     let encrypt_names = body.encrypt_names.unwrap_or(false);
-    let created = tokio::task::spawn_blocking(move || {
-        archive::create(
-            &sources,
-            &target,
-            &name,
-            &format,
-            &password,
-            encrypt_names,
-        )
+    let created = blocking(move || {
+        archive::create(&sources, &target, &name, &format, &password, encrypt_names)
     })
-    .await
-    .map_err(|error| CoreError::internal(error.to_string()))??;
+    .await??;
     Ok(Json(json!({ "path": created })))
 }
 
 pub async fn delete_archive(Json(body): Json<ArchivePathsBody>) -> ApiResult<Json<Value>> {
     let targets = body.paths.unwrap_or_default();
     let password = body.password.unwrap_or_default();
-    let removed = tokio::task::spawn_blocking(move || {
-        archive::delete_entries(&targets, &password)
-    })
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let removed = blocking(move || archive::delete_entries(&targets, &password)).await??;
     Ok(Json(json!({ "removed": removed })))
 }
 
 pub async fn find_duplicates(Json(body): Json<DuplicatesBody>) -> ApiResult<Json<Value>> {
     let roots = body.roots.unwrap_or_default();
-    let report = tokio::task::spawn_blocking(move || duplicates::find(&roots))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let report = blocking(move || duplicates::find(&roots)).await??;
     Ok(Json(json!(report)))
 }
 
@@ -190,11 +168,7 @@ pub async fn add_archive(Json(body): Json<ArchiveAddBody>) -> ApiResult<Json<Val
         return Err(CoreError::bad_request("INVALID_BODY", "没有要添加的文件").into());
     }
     let password = body.password.unwrap_or_default();
-    let added = tokio::task::spawn_blocking(move || {
-        archive::add(&target, &sources, &password)
-    })
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let added = blocking(move || archive::add(&target, &sources, &password)).await??;
     Ok(Json(json!({ "added": added })))
 }
 
@@ -204,9 +178,7 @@ pub async fn update_check(
 ) -> ApiResult<Json<Value>> {
     let current = state.app_version.clone();
     let refresh = query.refresh.as_deref() == Some("1");
-    let value = tokio::task::spawn_blocking(move || update::check_with(&current, refresh))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let value = blocking(move || update::check_with(&current, refresh)).await?;
     Ok(Json(value))
 }
 
@@ -220,8 +192,6 @@ pub async fn update_download(Json(body): Json<DownloadBody>) -> ApiResult<Json<V
     }
     let name = body.name.unwrap_or_else(|| "oriel-update.bin".to_string());
     let size = body.size.unwrap_or(0);
-    let task = tokio::task::spawn_blocking(move || crate::tasks::create_download(urls, name, size))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let task = blocking(move || crate::tasks::create_download(urls, name, size)).await?;
     Ok(Json(json!(task)))
 }

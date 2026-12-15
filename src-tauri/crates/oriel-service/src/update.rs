@@ -53,13 +53,9 @@ fn gitee_repo() -> String {
 }
 
 fn cdn() -> String {
-    runtime_or_baked(
-        "ORIEL_UPDATE_CDN",
-        option_env!("ORIEL_UPDATE_CDN"),
-        "",
-    )
-    .trim_end_matches('/')
-    .to_string()
+    runtime_or_baked("ORIEL_UPDATE_CDN", option_env!("ORIEL_UPDATE_CDN"), "")
+        .trim_end_matches('/')
+        .to_string()
 }
 
 fn parse_version(value: &str) -> Vec<u32> {
@@ -87,9 +83,7 @@ fn split_changelog(body: &str) -> (String, Option<String>) {
         let lower = trimmed.to_ascii_lowercase();
         if lower.starts_with("full changelog") || lower.starts_with("**full changelog**") {
             if let Some(index) = trimmed.find("http") {
-                let url = trimmed[index..]
-                    .trim()
-                    .trim_end_matches(['.', ',', ';']);
+                let url = trimmed[index..].trim().trim_end_matches(['.', ',', ';']);
                 compare = Some(url.to_string());
             }
             continue;
@@ -160,7 +154,10 @@ fn commit_notes(compare_url: &str) -> Option<String> {
     let mut out = format!("本次发布包含 {} 个提交：\n\n", commits.len());
     out.push_str(&lines.join("\n"));
     if commits.len() > lines.len() {
-        out.push_str(&format!("\n\n…以及另外 {} 个提交", commits.len() - lines.len()));
+        out.push_str(&format!(
+            "\n\n…以及另外 {} 个提交",
+            commits.len() - lines.len()
+        ));
     }
     Some(out)
 }
@@ -218,7 +215,10 @@ fn github_release(repository: &str) -> Option<Release> {
                     .filter_map(|asset| {
                         let name = asset.get("name")?.as_str()?.to_string();
                         let url = asset.get("browser_download_url")?.as_str()?.to_string();
-                        let size = asset.get("size").and_then(|size| size.as_u64()).unwrap_or(0);
+                        let size = asset
+                            .get("size")
+                            .and_then(|size| size.as_u64())
+                            .unwrap_or(0);
                         Some((name, url, size))
                     })
                     .collect()
@@ -257,7 +257,10 @@ fn gitee_release(repository: &str) -> Option<Release> {
                     .filter_map(|asset| {
                         let name = asset.get("name")?.as_str()?.to_string();
                         let url = asset.get("browser_download_url")?.as_str()?.to_string();
-                        let size = asset.get("size").and_then(|size| size.as_u64()).unwrap_or(0);
+                        let size = asset
+                            .get("size")
+                            .and_then(|size| size.as_u64())
+                            .unwrap_or(0);
                         Some((name, url, size))
                     })
                     .collect()
@@ -297,11 +300,13 @@ fn manifest_from_value(repository: &str, value: &Value) -> Option<Release> {
                 .iter()
                 .filter_map(|asset| {
                     let name = asset.get("name")?.as_str()?.to_string();
-                    let size = asset.get("size").and_then(|size| size.as_u64()).unwrap_or(0);
+                    let size = asset
+                        .get("size")
+                        .and_then(|size| size.as_u64())
+                        .unwrap_or(0);
                     // Gitee serves release attachments from this fixed layout.
-                    let url = format!(
-                        "https://gitee.com/{repository}/releases/download/{tag}/{name}"
-                    );
+                    let url =
+                        format!("https://gitee.com/{repository}/releases/download/{tag}/{name}");
                     Some((name, url, size))
                 })
                 .collect()
@@ -310,7 +315,10 @@ fn manifest_from_value(repository: &str, value: &Value) -> Option<Release> {
 
     Some(Release {
         tag: tag.clone(),
-        name: value.get("name").and_then(|name| name.as_str()).map(str::to_string),
+        name: value
+            .get("name")
+            .and_then(|name| name.as_str())
+            .map(str::to_string),
         notes: value
             .get("notes")
             .and_then(|notes| notes.as_str())

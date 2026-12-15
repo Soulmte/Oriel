@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EntryDto, FileInfoDto, PreviewResponse } from "@oriel/shared";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { SFFolderFill, SFXmark } from "sf-symbols-lib/dualtone";
+import { SFXmark } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../../store/explorer";
 import { FileIcon } from "../../lib/fileIcons";
 import { api } from "../../lib/api";
@@ -715,11 +715,7 @@ export function QuickLook() {
     if (listable) {
       return (
         <div className="flex flex-col items-center gap-3 px-10 py-8">
-          {isDirectory ? (
-            <SFFolderFill size={104} className="text-[var(--folder-tint)]" />
-          ) : (
-            <FileIcon entry={entry} size={104} shellIcon={previewShellIcon} />
-          )}
+          <FileIcon entry={entry} size={104} shellIcon={previewShellIcon} />
           <span className="text-[12px] text-white/55">
             {isDirectory ? "文件夹" : "压缩包"} · 按 Enter 打开
           </span>

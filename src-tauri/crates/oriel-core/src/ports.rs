@@ -3,23 +3,14 @@ use std::net::Ipv6Addr;
 use std::ptr;
 
 use serde::Serialize;
-use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
-    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
-    UDP_TABLE_OWNER_PID,
+    MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-    TH32CS_SNAPPROCESS,
-};
-use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
 
 use crate::error::{CoreError, Result};
+use crate::processes::{names, process_path};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -238,62 +229,15 @@ fn udp_rows() -> Vec<Row> {
     rows
 }
 
-fn wide_name(buffer: &[u16; 260]) -> String {
-    let length = buffer.iter().position(|value| *value == 0).unwrap_or(0);
-    String::from_utf16_lossy(&buffer[..length])
-}
-
-/// pid → executable name from one Toolhelp snapshot. This works for processes
-/// owned by other users, where `OpenProcess` would be denied.
 fn process_names() -> HashMap<u32, String> {
-    let mut map = HashMap::new();
-    let snapshot: HANDLE = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
-        Ok(handle) => handle,
-        Err(_) => return map,
-    };
-
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
-    while ok {
-        let name = wide_name(&entry.szExeFile);
-        let short = name
-            .strip_suffix(".exe")
-            .or_else(|| name.strip_suffix(".EXE"))
-            .unwrap_or(&name)
-            .to_string();
-        if !short.is_empty() {
-            map.insert(entry.th32ProcessID, short);
-        }
-        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
-    }
-    let _ = unsafe { CloseHandle(snapshot) };
-    map
-}
-
-fn process_path(pid: u32) -> Option<String> {
-    if pid == 0 {
-        return None;
-    }
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-    let mut buffer = [0u16; 1024];
-    let mut length = buffer.len() as u32;
-    let result = unsafe {
-        QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(buffer.as_mut_ptr()),
-            &mut length,
-        )
-    };
-    let _ = unsafe { CloseHandle(handle) };
-    result.ok()?;
-    if length == 0 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buffer[..length as usize]))
+    names()
+        .filter_map(|(pid, mut name)| {
+            if name.ends_with(".exe") || name.ends_with(".EXE") {
+                name.truncate(name.len() - 4);
+            }
+            (!name.is_empty()).then_some((pid, name))
+        })
+        .collect()
 }
 
 /// Listening TCP and UDP endpoints with their owning processes. Two IP Helper
@@ -343,21 +287,17 @@ pub fn list(service_pid: u32, service_port: u16) -> PortList {
 }
 
 const PROTECTED: [&str; 8] = [
-    "system",
-    "registry",
-    "smss",
-    "csrss",
-    "wininit",
-    "winlogon",
-    "services",
-    "lsass",
+    "system", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass",
 ];
 
 /// Ends a process tree. The same guard rails as the old service: never the
 /// service itself, never its parent, never a critical system image.
 pub fn kill(pid: u32, service_pid: u32) -> Result<()> {
     if pid == 0 || pid == 4 {
-        return Err(CoreError::bad_request("CANNOT_KILL_SYSTEM", "不能结束系统进程"));
+        return Err(CoreError::bad_request(
+            "CANNOT_KILL_SYSTEM",
+            "不能结束系统进程",
+        ));
     }
     if pid == service_pid {
         return Err(CoreError::bad_request(

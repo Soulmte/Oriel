@@ -57,6 +57,7 @@ import { useDropTarget } from "../../../hooks/useDropTarget";
 import { useDoubleClickOpen } from "../../../hooks/useDoubleClickOpen";
 import { useExplorer } from "../../../store/explorer";
 import { powershellShell, readPowershellVersion } from "../../../lib/terminal";
+import { listMetrics } from "../../../lib/appearance";
 import { paneBridge } from "../../../lib/paneBridge";
 import { PopupMenu } from "../../shared/PopupMenu";
 import type { MenuItem } from "../../shared/PopupMenu";
@@ -163,7 +164,9 @@ function PaneTile({
   const nativeDrop = useExplorer((state) => state.nativeDropPath === entry.path);
   const active = drop.active || nativeDrop;
   const openOnClick = useDoubleClickOpen(() => onOpen(entry));
-  const icon = <EntryIcon entry={entry} size={view === "grid" ? 40 : 16} />;
+  const rowHeight = useExplorer(state => view === "list" ? state.appearance.listRowHeight : 0);
+  const { iconSize, fontSize } = listMetrics(rowHeight);
+  const icon = <EntryIcon entry={entry} size={view === "grid" ? 40 : iconSize} />;
 
   if (view === "list") {
     return (
@@ -182,8 +185,9 @@ function PaneTile({
         onContextMenu={(event) => onMenu(event, entry)}
         onDragStart={(event) => onDragStart(event, entry)}
         title={entry.path}
+        style={{ height: rowHeight, fontSize, lineHeight: 1.4 }}
         className={clsx(
-          "flex h-7 w-full touch-manipulation items-center gap-2 rounded-[5px] px-2 text-left text-[12px] outline-none",
+          "flex w-full shrink-0 touch-manipulation items-center gap-2 rounded-[5px] px-2 text-left outline-none",
           "transition-colors focus-visible:ring-2 focus-visible:ring-mac-blue/50",
           active
             ? ENTRY_ACTIVE
@@ -192,13 +196,13 @@ function PaneTile({
               : ENTRY_HOVER,
         )}
       >
-        <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
+        {icon}
         <FileName
           entry={entry}
           showExtensions={showExtensions}
           className="min-w-0 flex-1"
         />
-        <span className="w-14 shrink-0 text-right text-[10.5px] tabular-nums text-mac-muted">
+        <span className="w-[6em] shrink-0 truncate text-right text-[0.88em] tabular-nums text-mac-muted">
           {entry.kind === "directory" ? "—" : formatBytes(entry.size)}
         </span>
       </button>
@@ -222,7 +226,7 @@ function PaneTile({
       onDragStart={(event) => onDragStart(event, entry)}
       title={entry.path}
       className={clsx(
-        "flex h-[88px] touch-manipulation flex-col items-center gap-1 rounded-[7px] px-1 py-1.5 text-center outline-none",
+        "flex h-[92px] touch-manipulation flex-col items-center gap-1 rounded-[7px] px-1 py-1.5 text-center outline-none",
         "transition-colors focus-visible:ring-2 focus-visible:ring-mac-blue/50",
         active
           ? ENTRY_ACTIVE
@@ -236,7 +240,7 @@ function PaneTile({
         entry={entry}
         showExtensions={showExtensions}
         multiline
-        className="w-full justify-center text-[11px] leading-[14px] text-mac-text"
+        className="w-full shrink-0 justify-center text-[11px] leading-4 text-mac-text"
       />
     </button>
   );
@@ -1167,6 +1171,7 @@ export function Pane({
 
       <div
         data-pane-content={index}
+        data-resize-view={view}
         className="relative min-h-0 flex-1 overflow-auto"
         onContextMenu={(event) => openMenu(event)}
         onClick={(event) => {
@@ -1281,7 +1286,7 @@ export function Pane({
                 ? "永久删除后不能恢复。"
                 : "之后可以从回收站还原。"}
             </p>
-            <div className="mt-3 flex justify-end gap-2">
+            <div className={clsx("mt-3 flex justify-end gap-2", confirmDelete.permanent && "permanent-delete-actions")}>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(null)}

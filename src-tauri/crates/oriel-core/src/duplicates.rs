@@ -54,12 +54,7 @@ pub struct DuplicateReport {
 fn skip_dir(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "$recycle.bin"
-            | "system volume information"
-            | ".git"
-            | ".svn"
-            | ".hg"
-            | "node_modules"
+        "$recycle.bin" | "system volume information" | ".git" | ".svn" | ".hg" | "node_modules"
     )
 }
 
@@ -147,7 +142,10 @@ fn hash_file(path: &Path) -> Option<String> {
 /// whole-disk scan from exhausting memory.
 pub fn find(roots: &[String]) -> Result<DuplicateReport> {
     if roots.is_empty() {
-        return Err(CoreError::bad_request("INVALID_BODY", "没有选择要扫描的位置"));
+        return Err(CoreError::bad_request(
+            "INVALID_BODY",
+            "没有选择要扫描的位置",
+        ));
     }
     let mut normalized = Vec::with_capacity(roots.len());
     for root in roots {
@@ -171,9 +169,7 @@ pub fn find(roots: &[String]) -> Result<DuplicateReport> {
 
     let hashed: Vec<(u64, String, FileMeta)> = candidates
         .into_par_iter()
-        .filter_map(|file| {
-            hash_file(&file.path).map(|hash| (file.size, hash, file))
-        })
+        .filter_map(|file| hash_file(&file.path).map(|hash| (file.size, hash, file)))
         .collect();
 
     let mut grouped: HashMap<(u64, String), Vec<FileMeta>> = HashMap::new();
@@ -210,9 +206,7 @@ pub fn find(roots: &[String]) -> Result<DuplicateReport> {
 
     groups.sort_by(|left, right| {
         let left_waste = left.size.saturating_mul(left.files.len() as u64 - 1);
-        let right_waste = right
-            .size
-            .saturating_mul(right.files.len() as u64 - 1);
+        let right_waste = right.size.saturating_mul(right.files.len() as u64 - 1);
         right_waste.cmp(&left_waste)
     });
 

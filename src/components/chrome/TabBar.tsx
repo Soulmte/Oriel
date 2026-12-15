@@ -1,428 +1,224 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { clsx } from "clsx";
-import { ChevronLeft, ChevronRight, Layers, X, XCircle } from "lucide-react";
-import { SFFolderFill, SFPlus, SFXmark } from "sf-symbols-lib/dualtone";
+import { Archive, ChevronDown, ChevronLeft, ChevronRight, Copy, HardDrive, Layers, Plus, X, XCircle } from "lucide-react";
+import type { DriveDto } from "@oriel/shared";
 import { useExplorer } from "../../store/explorer";
 import { basename } from "../../lib/format";
+import { isArchivePath, parseArchivePath } from "../../lib/archivePath";
 import { shortcutLabel } from "../../lib/shortcuts";
+import { FolderIcon } from "../files/FolderIcon";
 import { PopupMenu, type MenuItem } from "../shared/PopupMenu";
+import "./tabs.css";
 
-interface DragState {
-  id: string;
-  startX: number;
-  startY: number;
-  moved: boolean;
-}
-
-interface TabMenuState {
+interface TabMenu {
   x: number;
   y: number;
-  tabId: string;
+  tabId?: string;
 }
 
-/** `\\wsl.localhost\<distro>` / `\\wsl$\<distro>`, with or without the slash. */
-const WSL_ROOT = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+\\?$/i;
-
-function pathSegments(path: string): string[] {
-  return path.replace(/[\\/]+$/, "").split(/[\\/]/).filter(Boolean);
-}
-
-/** A tab's own name plus the parent segments used to tell duplicates apart. */
-function tabTitleParts(path: string): { base: string; parents: string[] } {
-  const segments = pathSegments(path);
-  if (WSL_ROOT.test(path)) {
-    // The distro name is the useful parent when several WSL tabs are open.
-    return { base: "WSL", parents: segments };
+function describe(path: string, drives: DriveDto[]) {
+  const drive = drives.find(d => d.path.toLowerCase() === path.toLowerCase());
+  if (drive) {
+    const letter = drive.name.replace(/[\\/]+$/, "");
+    const name = drive.label && drive.label !== letter ? `${drive.label} (${letter})` : letter;
+    return { name, parents: [], icon: <HardDrive size={15} aria-hidden /> };
   }
-  return { base: basename(path) || path, parents: segments.slice(0, -1) };
+  if (isArchivePath(path)) {
+    const { archive, inner } = parseArchivePath(path);
+    const name = inner ? `${basename(archive)} › ${basename(inner)}` : basename(archive);
+    return { name, parents: archive.split(/[\\/]/).slice(0, -1), icon: <Archive size={15} aria-hidden /> };
+  }
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  const wsl = /^\\\\wsl(?:\.localhost|\$)\\[^\\]+\\?$/i.test(path);
+  return {
+    name: wsl ? `WSL · ${parts.at(-1)}` : basename(path) || path,
+    parents: parts.slice(0, -1),
+    icon: <FolderIcon size={16} />,
+  };
 }
 
-/**
- * Titles for the strip. A name shared by several tabs gets the shortest parent
- * suffix that tells them apart: `edge` becomes `edge — Data`, then
- * `edge — D:\project` when the parents collide too.
- */
-function tabTitles(tabs: { id: string; path: string }[]): Map<string, string> {
-  const items = tabs.map((tab) => ({ id: tab.id, ...tabTitleParts(tab.path) }));
-  const groups = new Map<string, typeof items>();
-  for (const item of items) {
-    const key = item.base.toLowerCase();
-    const list = groups.get(key);
-    if (list) list.push(item);
-    else groups.set(key, [item]);
-  }
-
-  const titles = new Map<string, string>();
-  for (const list of groups.values()) {
-    if (list.length === 1) {
-      titles.set(list[0].id, list[0].base);
-      continue;
+/** Disambiguate equal names with the shortest unique parent, then number exact copies. */
+function describeTabs(tabs: { id: string; path: string }[], drives: DriveDto[]) {
+  const items = tabs.map(tab => ({ ...tab, ...describe(tab.path, drives) }));
+  const counts = new Map<string, number>();
+  return items.map(item => {
+    const peers = items.filter(other => other.name.toLowerCase() === item.name.toLowerCase() && other.path !== item.path);
+    let label = item.name;
+    for (let depth = 1; peers.length && depth <= item.parents.length; depth++) {
+      const suffix = item.parents.slice(-depth).join("\\");
+      label = `${item.name} — ${suffix}`;
+      if (!peers.some(peer => peer.parents.slice(-depth).join("\\").toLowerCase() === suffix.toLowerCase())) break;
     }
-    for (const item of list) {
-      let depth = 1;
-      let suffix = item.parents.slice(-depth).join("\\");
-      const shared = () =>
-        list.some(
-          (other) =>
-            other !== item &&
-            other.parents.slice(-depth).join("\\").toLowerCase() ===
-              suffix.toLowerCase(),
-        );
-      while (depth < item.parents.length && shared()) {
-        depth += 1;
-        suffix = item.parents.slice(-depth).join("\\");
-      }
-      titles.set(item.id, suffix ? `${item.base} — ${suffix}` : item.base);
-    }
-  }
-  return titles;
+    const count = (counts.get(label) ?? 0) + 1;
+    counts.set(label, count);
+    return { ...item, label: count > 1 ? `${label} (${count})` : label };
+  });
 }
 
-/** Finder-style tab strip; hidden while the window is on any non-file route. */
 export function TabBar({ inline = false }: { inline?: boolean }) {
-  const tabs = useExplorer((state) => state.tabs);
-  const activeTabId = useExplorer((state) => state.activeTabId);
-  const switchTab = useExplorer((state) => state.switchTab);
-  const closeTab = useExplorer((state) => state.closeTab);
-  const closeTabs = useExplorer((state) => state.closeTabs);
-  const openTab = useExplorer((state) => state.openTab);
-  const moveTab = useExplorer((state) => state.moveTab);
-  const shortcutOverrides = useExplorer((state) => state.shortcutOverrides);
+  const tabs = useExplorer(state => state.tabs);
+  const drives = useExplorer(state => state.drives);
+  const activeId = useExplorer(state => state.activeTabId);
+  const loading = useExplorer(state => state.loading);
+  const switchTab = useExplorer(state => state.switchTab);
+  const closeTab = useExplorer(state => state.closeTab);
+  const closeTabs = useExplorer(state => state.closeTabs);
+  const openTab = useExplorer(state => state.openTab);
+  const moveTab = useExplorer(state => state.moveTab);
+  const shortcuts = useExplorer(state => state.shortcutOverrides);
+  const items = useMemo(() => describeTabs(tabs, drives), [tabs, drives]);
+  const strip = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: string; x: number; pointer: number; moved: boolean } | null>(null);
+  const [dragging, setDragging] = useState("");
+  const [menu, setMenu] = useState<TabMenu | null>(null);
+  const [overflow, setOverflow] = useState(false);
 
-  const drag = useRef<DragState | null>(null);
-  const suppressClick = useRef(false);
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [menu, setMenu] = useState<TabMenuState | null>(null);
-  const [edges, setEdges] = useState({ left: false, right: false });
-  const titles = useMemo(() => tabTitles(tabs), [tabs]);
-
-  const updateEdges = useCallback(() => {
-    const strip = stripRef.current;
-    if (!strip) return;
-    const left = strip.scrollLeft > 1;
-    const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
-    setEdges((previous) =>
-      previous.left === left && previous.right === right
-        ? previous
-        : { left, right },
-    );
-  }, []);
-
-  useEffect(() => {
-    updateEdges();
-    const strip = stripRef.current;
-    if (!strip) return;
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(updateEdges);
-    observer.observe(strip);
-    return () => observer.disconnect();
-  }, [updateEdges, tabs.length]);
-
-  // Keep the active tab in view when the strip scrolls horizontally.
-  useEffect(() => {
-    const strip = stripRef.current;
-    if (!strip || !activeTabId) return;
-    const node = strip.querySelector<HTMLElement>(
-      `[data-tab-id="${activeTabId}"]`,
-    );
+  useLayoutEffect(() => {
+    const node = strip.current;
     if (!node) return;
-    const padding = 8;
-    const stripRect = strip.getBoundingClientRect();
-    const nodeRect = node.getBoundingClientRect();
-    if (nodeRect.left < stripRect.left + padding) {
-      strip.scrollLeft = Math.max(
-        0,
-        strip.scrollLeft - (stripRect.left + padding - nodeRect.left),
-      );
-    } else if (nodeRect.right > stripRect.right - padding) {
-      strip.scrollLeft +=
-        nodeRect.right - stripRect.right + padding;
-    }
-    updateEdges();
-  }, [activeTabId, tabs, updateEdges]);
+    const measure = () => {
+      // Account for the overview button itself, so it disappears once all tabs fit.
+      const available = node.clientWidth + (overflow ? 32 : 0);
+      setOverflow(node.scrollWidth > available + 1);
+      if (!dragging) node.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    window.addEventListener("resize", measure);
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY || event.deltaX || node.scrollWidth <= node.clientWidth) return;
+      event.preventDefault();
+      node.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 24 : 1);
+    };
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      node.removeEventListener("wheel", wheel);
+    };
+  }, [items, activeId, dragging, overflow]);
 
-  // The context menu is local state rather than the explorer's menu, so Escape
-  // must be consumed here before the global shortcut closes a panel behind it.
   useEffect(() => {
     if (!menu) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    function escape(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      event.preventDefault();
       event.stopPropagation();
+      event.preventDefault();
       setMenu(null);
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    }
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
   }, [menu]);
 
-  if (tabs.length === 0) return null;
+  function endDrag() {
+    drag.current = null;
+    setDragging("");
+  }
 
-  const startDrag = (event: React.PointerEvent<HTMLDivElement>, id: string) => {
-    if (event.button !== 0) return;
-    // Never start a reorder from the close button.
-    if ((event.target as HTMLElement).closest("[data-tab-close]")) return;
-    drag.current = {
-      id,
-      startX: event.clientX,
-      startY: event.clientY,
-      moved: false,
-    };
-    // Pointer capture is deferred until the pointer actually moves: capturing
-    // here retargets the click to the strip, so plain clicks never reached the
-    // tab button and switching tabs did nothing.
-  };
-
-  const onDragMove = (event: React.PointerEvent<HTMLDivElement>) => {
+  function onDragMove(event: React.PointerEvent<HTMLDivElement>) {
     const state = drag.current;
-    if (!state) return;
+    if (!state || state.pointer !== event.pointerId) return;
+    if (!(event.buttons & 1)) return endDrag();
+    const node = event.currentTarget;
     if (!state.moved) {
-      if (
-        Math.abs(event.clientX - state.startX) < 4 &&
-        Math.abs(event.clientY - state.startY) < 4
-      ) {
+      if (Math.abs(event.clientX - state.x) < 5) return;
+      state.moved = true;
+      setDragging(state.id);
+      try {
+        node.setPointerCapture(event.pointerId);
+      } catch {
+        endDrag();
         return;
       }
-      state.moved = true;
-      setDraggingId(state.id);
-      // Capture on the strip, not the tab: reordering moves the tab node in the
-      // DOM and would drop its pointer capture after the first swap.
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // The pointer was already released; the drag simply ends next move.
-      }
     }
+    const rect = node.getBoundingClientRect();
+    if (event.clientX < rect.left + 24) node.scrollLeft -= 16;
+    else if (event.clientX > rect.right - 24) node.scrollLeft += 16;
+    const others = Array.from(node.querySelectorAll<HTMLElement>("[data-tab]")).filter(el => el.dataset.tabId !== state.id);
+    const index = others.findIndex(el => {
+      const box = el.getBoundingClientRect();
+      return event.clientX < box.left + box.width / 2;
+    });
+    moveTab(state.id, index < 0 ? others.length : index);
+  }
 
-    const strip = event.currentTarget;
-    const others = Array.from(
-      strip.querySelectorAll<HTMLElement>("[data-tab]"),
-    ).filter((node) => node.dataset.tabId !== state.id);
-
-    // Insert before the first tab whose midpoint is to the right of the pointer.
-    let target = others.length;
-    for (let index = 0; index < others.length; index += 1) {
-      const rect = others[index].getBoundingClientRect();
-      if (event.clientX < rect.left + rect.width / 2) {
-        target = index;
-        break;
-      }
-    }
-    moveTab(state.id, target);
-  };
-
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    const state = drag.current;
-    drag.current = null;
-    setDraggingId(null);
-    if (!state) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    // The click that follows a real drag must not also switch tabs.
-    suppressClick.current = state.moved;
-  };
-
-  const openMenu = (event: React.MouseEvent, tabId: string) => {
+  function onTabKey(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const next = { ArrowLeft: (index + items.length - 1) % items.length,
+      ArrowRight: (index + 1) % items.length, Home: 0, End: items.length - 1 }[event.key];
+    if (next === undefined) return;
     event.preventDefault();
-    event.stopPropagation();
-    setMenu({ x: event.clientX, y: event.clientY, tabId });
-  };
+    void switchTab(items[next].id);
+    strip.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  }
 
-  const menuItems: MenuItem[] = (() => {
+  function menuItems(): MenuItem[] {
     if (!menu) return [];
-    const index = tabs.findIndex((tab) => tab.id === menu.tabId);
-    if (index < 0) return [];
-    const close = (ids: string[]) => {
-      setMenu(null);
-      if (ids.length > 0) closeTabs(ids);
-    };
+    if (!menu.tabId) return items.map(item => ({
+      id: item.id, label: item.label, title: item.path, checked: item.id === activeId,
+      icon: item.icon, onSelect: () => void switchTab(item.id),
+    }));
+    const index = items.findIndex(tab => tab.id === menu.tabId);
+    const tab = items[index];
+    if (!tab) return [];
+    const close = (list: typeof items) => closeTabs(list.map(item => item.id));
     return [
-      {
-        id: "close",
-        label: "关闭标签页",
-        icon: <X className="size-3.5" />,
-        shortcut: shortcutLabel("close-tab", shortcutOverrides),
-        onSelect: () => close([menu.tabId]),
-      },
-      { id: "close-sep-1", separator: true },
-      {
-        id: "close-others",
-        label: "关闭其他标签页",
-        icon: <Layers className="size-3.5" />,
-        disabled: tabs.length <= 1,
-        onSelect: () =>
-          close(tabs.filter((tab) => tab.id !== menu.tabId).map((tab) => tab.id)),
-      },
-      {
-        id: "close-left",
-        label: "关闭左侧标签页",
-        icon: <ChevronLeft className="size-3.5" />,
-        disabled: index === 0,
-        onSelect: () => close(tabs.slice(0, index).map((tab) => tab.id)),
-      },
-      {
-        id: "close-right",
-        label: "关闭右侧标签页",
-        icon: <ChevronRight className="size-3.5" />,
-        disabled: index === tabs.length - 1,
-        onSelect: () => close(tabs.slice(index + 1).map((tab) => tab.id)),
-      },
-      { id: "close-sep-2", separator: true },
-      {
-        id: "close-all",
-        label: "全部关闭",
-        icon: <XCircle className="size-3.5" />,
-        onSelect: () => close(tabs.map((tab) => tab.id)),
-      },
+      { id: "duplicate", label: "复制标签页", icon: <Copy size={14} />, onSelect: () => void openTab(tab.path) },
+      { id: "sep", separator: true },
+      { id: "close", label: "关闭标签页", icon: <X size={14} />, shortcut: shortcutLabel("close-tab", shortcuts), onSelect: () => closeTab(tab.id) },
+      { id: "others", label: "关闭其他标签页", icon: <Layers size={14} />, disabled: items.length < 2, onSelect: () => close(items.filter(item => item.id !== tab.id)) },
+      { id: "left", label: "关闭左侧标签页", icon: <ChevronLeft size={14} />, disabled: !index, onSelect: () => close(items.slice(0, index)) },
+      { id: "right", label: "关闭右侧标签页", icon: <ChevronRight size={14} />, disabled: index === items.length - 1, onSelect: () => close(items.slice(index + 1)) },
+      { id: "all", label: "全部关闭", icon: <XCircle size={14} />, onSelect: () => close(items) },
     ];
-  })();
+  }
 
+  if (!items.length) return null;
   return (
-    <div
-      className={clsx(
-        "flex min-w-0 items-center gap-1",
-        inline
-          ? "h-full max-w-full"
-          : "h-9 shrink-0 border-b border-mac-line bg-black/[0.035] px-2 pt-1.5 dark:bg-white/[0.04]",
-      )}
-    >
-      <div className="relative min-w-0 flex-1">
-        <div
-          ref={stripRef}
-          role="tablist"
-          aria-label="标签页"
-          onPointerMove={onDragMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onScroll={updateEdges}
-          onWheel={(event) => {
-            const strip = event.currentTarget;
-            if (strip.scrollWidth <= strip.clientWidth) return;
-            const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
-            if (delta === 0) return;
-            strip.scrollLeft += delta;
-            event.preventDefault();
-          }}
-          onContextMenu={(event) => {
-            // Right-clicking the empty part of the strip acts on the active tab.
-            if ((event.target as HTMLElement).closest("[data-tab]")) return;
-            const active = tabs.find((tab) => tab.id === activeTabId);
-            if (active) openMenu(event, active.id);
-          }}
-          className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {tabs.map((tab) => {
-            const active = tab.id === activeTabId;
-            const title = titles.get(tab.id) ?? (basename(tab.path) || tab.path);
-            const dragging = draggingId === tab.id;
-            return (
-              <div
-                key={tab.id}
-                data-tab
-                data-tab-id={tab.id}
-                onPointerDown={(event) => startDrag(event, tab.id)}
-                onContextMenu={(event) => openMenu(event, tab.id)}
-                className={clsx(
-                  "group relative flex h-7 min-w-[104px] max-w-[240px] shrink touch-none items-center gap-1.5 rounded-[7px] pl-2 pr-1 text-[12px] transition-colors",
-                  active
-                    ? "bg-mac-surface font-medium text-mac-text shadow-[0_1px_2px_rgba(0,0,0,0.10)] ring-1 ring-black/[0.05] dark:bg-white/[0.14] dark:text-white dark:ring-white/[0.08]"
-                    : "text-mac-muted hover:bg-black/[0.045] hover:text-mac-text dark:hover:bg-white/[0.07]",
-                  dragging && "opacity-60",
-                )}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  title={tab.path}
-                  onClick={() => {
-                    if (suppressClick.current) {
-                      suppressClick.current = false;
-                      return;
-                    }
-                    switchTab(tab.id);
-                  }}
-                  onAuxClick={(event) => {
-                    if (event.button === 1) {
-                      event.preventDefault();
-                      closeTab(tab.id);
-                    }
-                  }}
-                  className="flex h-full min-w-0 flex-1 cursor-default items-center gap-1.5 text-left outline-none"
-                >
-                  <SFFolderFill
-                    size={12}
-                    className="shrink-0 text-[var(--folder-tint)]"
-                  />
-                  <span className="truncate">{title}</span>
-                </button>
-                <button
-                  type="button"
-                  data-tab-close
-                  aria-label={`关闭 ${title}`}
-                  title={`关闭标签页 (${shortcutLabel("close-tab", shortcutOverrides)})`}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={() => closeTab(tab.id)}
-                  className={clsx(
-                    "grid size-4 shrink-0 place-items-center rounded-[3px] text-mac-muted transition-opacity hover:bg-black/[0.08] hover:text-mac-text dark:hover:bg-white/[0.12]",
-                    active ? "opacity-60 hover:opacity-100" : "opacity-0 group-hover:opacity-100",
-                  )}
-                >
-                  <SFXmark size={8} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {edges.left && (
-          <button
-            type="button"
-            aria-label="向左滚动标签页"
-            title="向左滚动"
-            onClick={() =>
-              stripRef.current?.scrollBy({ left: -180, behavior: "smooth" })
-            }
-            className="absolute left-0 top-1/2 z-10 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-mac-surface/95 text-mac-muted shadow-[0_0_0_1px_var(--color-mac-line)] backdrop-blur-sm transition-colors hover:text-mac-text"
-          >
-            <ChevronLeft className="size-3" />
-          </button>
-        )}
-        {edges.right && (
-          <button
-            type="button"
-            aria-label="向右滚动标签页"
-            title="向右滚动"
-            onClick={() =>
-              stripRef.current?.scrollBy({ left: 180, behavior: "smooth" })
-            }
-            className="absolute right-0 top-1/2 z-10 grid size-5 -translate-y-1/2 place-items-center rounded-full bg-mac-surface/95 text-mac-muted shadow-[0_0_0_1px_var(--color-mac-line)] backdrop-blur-sm transition-colors hover:text-mac-text"
-          >
-            <ChevronRight className="size-3" />
-          </button>
-        )}
+    <div data-no-drag className={clsx("tab-bar", !inline && "h-9 border-b border-mac-line px-2")}
+      style={{ width: inline ? items.length * 171 + 31 : undefined }}>
+      <div ref={strip} className="tab-strip" role="tablist" aria-label="标签页"
+        onPointerMove={onDragMove} onPointerUp={endDrag} onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag} onPointerLeave={() => { if (!drag.current?.moved) endDrag(); }}
+        onContextMenu={event => {
+          event.preventDefault();
+          const tab = (event.target as Element).closest<HTMLElement>("[data-tab]");
+          setMenu({ x: event.clientX, y: event.clientY, tabId: tab?.dataset.tabId ?? activeId });
+        }}>
+        {items.map((tab, index) => {
+          const active = tab.id === activeId;
+          return (
+            <div key={tab.id} data-tab data-tab-id={tab.id} data-active={active} data-dragging={dragging === tab.id}
+              className="browser-tab"
+              onPointerDown={event => {
+                if (event.button !== 0 || (event.target as Element).closest("[data-tab-close]")) return;
+                drag.current = { id: tab.id, x: event.clientX, pointer: event.pointerId, moved: false };
+              }}
+              onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeTab(tab.id); } }}>
+              <button type="button" role="tab" tabIndex={active ? 0 : -1} aria-selected={active}
+                aria-busy={active && loading} title={tab.path} onKeyDown={event => onTabKey(event, index)}
+                onClick={() => void switchTab(tab.id)}>
+                <span className="tab-symbol">{tab.icon}</span>
+                <span className="min-w-0 truncate">{tab.label}</span>
+              </button>
+              <button type="button" data-tab-close tabIndex={active ? 0 : -1} aria-label={`关闭 ${tab.label}`}
+                title={`关闭标签页 (${shortcutLabel("close-tab", shortcuts)})`} onClick={() => closeTab(tab.id)}>
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
       </div>
-
-      <button
-        type="button"
-        aria-label="新建标签页"
-        title={`新建标签页 (${shortcutLabel("new-tab", shortcutOverrides)})`}
-        onClick={() => void openTab()}
-        className="grid size-6 shrink-0 self-center place-items-center rounded-[6px] text-mac-muted outline-none transition-colors hover:bg-black/[0.06] hover:text-mac-text focus-visible:ring-2 focus-visible:ring-mac-blue/60 dark:hover:bg-white/[0.09]"
-      >
-        <SFPlus size={11} />
-      </button>
-
-      {menu && (
-        <PopupMenu
-          x={menu.x}
-          y={menu.y}
-          items={menuItems}
-          onClose={() => setMenu(null)}
-          minWidth={216}
-        />
-      )}
+      <button type="button" className="tab-action" aria-label="新建标签页"
+        title={`新建标签页 (${shortcutLabel("new-tab", shortcuts)})`} onClick={() => void openTab()}><Plus size={16} /></button>
+      {overflow && <button type="button" className="tab-action" aria-label="所有标签页" aria-haspopup="menu"
+        aria-expanded={!!menu && !menu.tabId} title={`所有标签页 (${tabs.length})`}
+        onClick={event => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setMenu({ x: Math.max(8, rect.right - 230), y: rect.bottom + 5 });
+        }}><ChevronDown size={15} /></button>}
+      {menu && <PopupMenu x={menu.x} y={menu.y} items={menuItems()} onClose={() => setMenu(null)} minWidth={220} />}
     </div>
   );
 }

@@ -358,7 +358,10 @@ export const api = {
 
   /** Whether each folder holds anything, for the empty-folder icon. */
   folderStates: (paths: string[]) =>
-    post<{ folders: Record<string, boolean> }>("/fs/folder-state", { paths }),
+    post<{
+      folders: Record<string, boolean>;
+      access?: Record<string, "denied" | "custom">;
+    }>("/fs/folder-state", { paths }),
 
   search: (
     path: string,
@@ -569,7 +572,7 @@ export const api = {
 
   /** Cached, resized preview for image entries. `version` busts the URL when the file changes. */
   thumbnailUrl: (path: string, version: number, size = 256) =>
-    `${BASE_URL}/api/fs/thumbnail${query({ path, size, v: Math.round(version) })}`,
+    `${BASE_URL}/api/fs/thumbnail${query({ path, size, v: Math.round(version), revision: 10 })}`,
 };
 
 export function errorMessage(error: unknown): string {

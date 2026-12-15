@@ -35,7 +35,8 @@ export function useViewResize() {
 
       const direction = event.deltaY < 0 ? 1 : -1;
       const appearance = store.appearance;
-      if (store.view === "grid") {
+      const view = target.closest<HTMLElement>("[data-resize-view]")?.dataset.resizeView ?? store.view;
+      if (view === "grid") {
         store.setAppearance(
           "gridIconSize",
           clampMetric(
@@ -43,7 +44,7 @@ export function useViewResize() {
             GRID_ICON_RANGE,
           ),
         );
-      } else if (store.view === "list") {
+      } else if (view === "list") {
         store.setAppearance(
           "listRowHeight",
           clampMetric(
@@ -51,7 +52,7 @@ export function useViewResize() {
             LIST_ROW_RANGE,
           ),
         );
-      } else if (store.view === "gallery") {
+      } else if (view === "gallery") {
         store.setAppearance(
           "galleryItemWidth",
           clampMetric(
@@ -59,7 +60,7 @@ export function useViewResize() {
             GALLERY_ITEM_RANGE,
           ),
         );
-      } else if (store.view === "column") {
+      } else if (view === "column") {
         store.setAppearance(
           "columnWidth",
           clampMetric(

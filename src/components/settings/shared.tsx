@@ -5,7 +5,7 @@ import { clsx } from "clsx";
 
 /** One segmented track: grey rail, raised pill for the selected item. */
 export const SEGMENT_TRACK =
-  "inline-flex shrink-0 rounded-[7px] bg-black/[0.085] p-[2px] dark:bg-white/[0.13]";
+  "settings-segments inline-flex max-w-full rounded-[7px] bg-black/[0.085] p-[2px] dark:bg-white/[0.13]";
 
 /**
  * macOS push button for settings actions: 28 px tall, hairline border, a barely
@@ -35,8 +35,8 @@ export function SettingsSection({
 }) {
   return (
     <section className="mt-6 first:mt-0">
-      <h2 className="mb-1.5 pl-1 text-[11px] font-medium text-mac-muted">{title}</h2>
-      <div className="flex flex-col divide-y divide-mac-line overflow-hidden rounded-[10px] bg-mac-chrome">
+      <h2 className="mb-2 pl-1 text-[12px] font-medium leading-[18px] text-mac-text/75">{title}</h2>
+      <div className="settings-card flex flex-col divide-y divide-mac-line overflow-hidden rounded-[10px] bg-mac-chrome">
         {children}
       </div>
     </section>
@@ -53,14 +53,14 @@ export function SettingsRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-h-[46px] items-center gap-6 px-3.5 py-2">
+    <div className="settings-row flex min-h-[48px] items-center gap-6 px-3.5 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="text-[13px] leading-5 text-mac-text">{title}</div>
         {detail && (
           <p className="text-[11.5px] leading-4 text-mac-muted">{detail}</p>
         )}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className="min-w-0 max-w-full shrink-0">{children}</div>
     </div>
   );
 }

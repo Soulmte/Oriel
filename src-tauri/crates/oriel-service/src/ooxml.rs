@@ -285,9 +285,15 @@ xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\">\
         ("ppt/presentation.xml", &presentation),
         ("ppt/_rels/presentation.xml.rels", &presentation_rels),
         ("ppt/slideMasters/slideMaster1.xml", &slide_master),
-        ("ppt/slideMasters/_rels/slideMaster1.xml.rels", &slide_master_rels),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+            &slide_master_rels,
+        ),
         ("ppt/slideLayouts/slideLayout1.xml", &slide_layout),
-        ("ppt/slideLayouts/_rels/slideLayout1.xml.rels", &slide_layout_rels),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            &slide_layout_rels,
+        ),
         ("ppt/slides/slide1.xml", &slide),
         ("ppt/slides/_rels/slide1.xml.rels", &slide_rels),
         ("ppt/theme/theme1.xml", &theme()),
@@ -404,10 +410,7 @@ mod tests {
             "<w:p/><w:p><w:r><w:t>A &amp; B &lt;tag&gt;</w:t></w:r></w:p>",
             "</w:body></w:document>"
         );
-        assert_eq!(
-            xml_to_text(xml, "</w:p>"),
-            "Hello world\n\nA & B <tag>"
-        );
+        assert_eq!(xml_to_text(xml, "</w:p>"), "Hello world\n\nA & B <tag>");
     }
 
     #[test]

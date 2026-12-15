@@ -8,15 +8,15 @@
 use std::thread;
 
 use windows::core::{Error as WinError, HSTRING, PCSTR, PCWSTR};
+use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
 };
-use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Shell::{
-    FileOperation, IContextMenu, IFileOperation, IShellItem, SHCreateItemFromParsingName,
-    ShellExecuteExW, BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX,
-    FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SEE_MASK_INVOKEIDLIST,
-    SHELLEXECUTEINFOW,
+    BHID_SFUIObject, FileOperation, IContextMenu, IFileOperation, IShellItem,
+    SHCreateItemFromParsingName, ShellExecuteExW, CMF_NORMAL, CMINVOKECOMMANDINFO,
+    CMINVOKECOMMANDINFOEX, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW,
 };
 /// `CMIC_MASK_UNICODE`: not exported by the windows crate, the value is stable.
 const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
@@ -90,8 +90,8 @@ pub async fn shell_delete(paths: Vec<String>, permanent: bool) -> Result<(), Str
     }
 
     with_com(move || unsafe {
-        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-            .map_err(|error| message(&error))?;
+        let operation: IFileOperation =
+            CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|error| message(&error))?;
 
         let mut flags = FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
         if !permanent {
@@ -135,7 +135,10 @@ pub struct ShellVerb {
 }
 
 /// Walks a menu (recursively for submenus) and reports the invokable entries.
-unsafe fn collect_verbs(menu: windows::Win32::UI::WindowsAndMessaging::HMENU, depth: u32) -> Vec<ShellVerb> {
+unsafe fn collect_verbs(
+    menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
+    depth: u32,
+) -> Vec<ShellVerb> {
     let mut verbs: Vec<ShellVerb> = Vec::new();
     if depth == 0 {
         return verbs;
@@ -205,7 +208,9 @@ unsafe fn collect_verbs(menu: windows::Win32::UI::WindowsAndMessaging::HMENU, de
     verbs
 }
 
-unsafe fn build_shell_menu(path: &str) -> Result<(IContextMenu, windows::Win32::UI::WindowsAndMessaging::HMENU), String> {
+unsafe fn build_shell_menu(
+    path: &str,
+) -> Result<(IContextMenu, windows::Win32::UI::WindowsAndMessaging::HMENU), String> {
     let item = item_from_path(path)?;
     let context: IContextMenu = item
         .BindToHandler(None, &BHID_SFUIObject)
@@ -356,8 +361,8 @@ pub async fn shell_move(paths: Vec<String>, target: String) -> Result<(), String
     }
 
     with_com(move || unsafe {
-        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)
-            .map_err(|error| message(&error))?;
+        let operation: IFileOperation =
+            CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(|error| message(&error))?;
         operation
             .SetOperationFlags(FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT)
             .map_err(|error| message(&error))?;
@@ -383,4 +388,3 @@ pub async fn shell_move(paths: Vec<String>, target: String) -> Result<(), String
         Ok(())
     })
 }
-

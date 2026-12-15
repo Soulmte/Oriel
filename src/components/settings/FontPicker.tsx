@@ -141,10 +141,11 @@ export function FontPicker({
       <button
         ref={button}
         type="button"
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
+        aria-label={family ? `本机字体：${family}` : "选择本机字体"}
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex h-8 min-w-[150px] max-w-[220px] items-center gap-1.5 rounded-lg border border-mac-line bg-mac-chrome px-2 text-[12px] text-mac-text outline-none transition-colors hover:border-mac-blue/50 focus-visible:ring-2 focus-visible:ring-mac-blue/60"
+        className="flex h-7 min-w-[150px] max-w-[220px] items-center gap-1.5 rounded-[6px] border border-mac-line bg-mac-chrome px-2 text-[12px] text-mac-text outline-none transition-colors hover:border-mac-blue/50 focus-visible:ring-2 focus-visible:ring-mac-blue/60"
       >
         <span
           className="min-w-0 flex-1 truncate text-left"

@@ -4,33 +4,25 @@
 //! (PDF, Office, video, audio album art) asks Windows' own thumbnail handlers
 //! through `IShellItemImageFactory`, which is exactly what Explorer draws -
 //! no extra decoder has to be bundled. Results are cached on disk keyed by
-//! path, mtime, size and pixel size; a failed extraction is cached as an empty
-//! file so a dead handler is not retried on every repaint.
+//! path, mtime, size and pixel size. Only successful extractions are persisted.
 
 use std::collections::HashMap;
 use std::future::{Future, IntoFuture};
 use std::io::{Cursor, Read};
-use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context as TaskContext, Poll, Wake, Waker};
 
 use windows::core::HSTRING;
 use windows::Data::Pdf::PdfDocument;
-use windows::Storage::Streams::{DataReader, FileRandomAccessStream, InMemoryRandomAccessStream};
 use windows::Storage::FileAccessMode;
-use windows::Win32::Foundation::SIZE;
-use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ};
-use windows::Win32::System::Com::{
-    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
-};
-use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
-    SIIGBF_THUMBNAILONLY,
-};
+use windows::Storage::Streams::{DataReader, FileRandomAccessStream, InMemoryRandomAccessStream};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
+use windows::Win32::UI::Shell::SIIGBF_THUMBNAILONLY;
 
 use crate::entry;
 use crate::error::{CoreError, Result};
-use crate::icons::{bitmap_to_rgba, encode_png};
+use crate::icons::{encode_png, shell_image, with_com};
+use crate::image_cache::ImageCache;
 
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MEMORY_CACHE_MAX: usize = 120;
@@ -59,35 +51,74 @@ const PDF_EXTENSIONS: [&str; 1] = ["pdf"];
 /// Office documents go through the same shell thumbnail handler PDF uses. When
 /// Word/Excel/PowerPoint (or WPS) is installed the provider renders the first
 /// page, so the grid shows a real preview instead of a generic document icon.
-const OFFICE_EXTENSIONS: [&str; 10] = [
-    "docx", "docm", "dotx", "doc", "xlsx", "xlsm", "xls", "pptx", "pptm", "ppt",
+const OFFICE_EXTENSIONS: [&str; 11] = [
+    "docx", "docm", "dotx", "dotm", "doc", "xlsx", "xlsm", "xls", "pptx", "pptm", "ppt",
 ];
 
 /// Plain text, notes and source files. No Windows provider draws a page for
 /// these, so Oriel renders the first lines itself.
 const TEXT_EXTENSIONS: [&str; 45] = [
-    "txt", "text", "md", "markdown", "mdx", "rst", "log", "nfo", "csv", "tsv", "json", "jsonc",
-    "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties", "xml", "html", "htm",
-    "css", "scss", "sass", "less", "js", "mjs", "cjs", "ts", "tsx", "jsx", "vue", "svelte",
-    "py", "rs", "go", "java", "kt", "swift", "c", "h", "cpp", "hpp",
+    "txt",
+    "text",
+    "md",
+    "markdown",
+    "mdx",
+    "rst",
+    "log",
+    "nfo",
+    "csv",
+    "tsv",
+    "json",
+    "jsonc",
+    "yaml",
+    "yml",
+    "toml",
+    "ini",
+    "cfg",
+    "conf",
+    "env",
+    "properties",
+    "xml",
+    "html",
+    "htm",
+    "css",
+    "scss",
+    "sass",
+    "less",
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+    "vue",
+    "svelte",
+    "py",
+    "rs",
+    "go",
+    "java",
+    "kt",
+    "swift",
+    "c",
+    "h",
+    "cpp",
+    "hpp",
 ];
 
 /// Source-ish types that only need the same page renderer.
-const MORE_TEXT_EXTENSIONS: [&str; 12] = [
-    "cc", "hh", "cs", "php", "rb", "lua", "sh", "bash", "zsh", "bat", "cmd", "ps1",
+const MORE_TEXT_EXTENSIONS: [&str; 18] = [
+    "cc", "hh", "cs", "php", "rb", "lua", "sh", "bash", "zsh", "bat", "cmd", "ps1", "adoc", "srt",
+    "vtt", "ass", "typ", "qmd",
 ];
 
 /// `.sql` is handled separately from the source list only to keep the arrays
 /// small; it still renders as text.
 const SQL_EXTENSION: &str = "sql";
 
-/// DOCX carries its text in a zip entry, so a page can be rendered without
-/// Word installed (and without the external 7-Zip the preview panel uses).
-const DOCX_EXTENSIONS: [&str; 3] = ["docx", "docm", "dotx"];
+const WORD_PACKAGES: [&str; 4] = ["docx", "docm", "dotx", "dotm"];
 
 /// Only the head of a text file affects its thumbnail.
 const TEXT_SAMPLE_BYTES: u64 = 8 * 1024;
-const TEXT_MAX_CHARS: usize = 200_000;
 const TEXT_MAX_LINES: usize = 40;
 
 pub fn is_thumbnailable(ext: &str) -> bool {
@@ -115,30 +146,6 @@ pub fn normalize_size(value: Option<u32>) -> u32 {
     }
 }
 
-fn cache_dir() -> Option<PathBuf> {
-    let base = std::env::var("LOCALAPPDATA").ok()?;
-    let dir = PathBuf::from(base).join("Oriel").join("cache").join("thumbs");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir)
-}
-
-fn fnv1a(value: &str) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in value.as_bytes() {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x1000_0000_01b3);
-    }
-    hash
-}
-
-fn key_for(target: &str, size: u32) -> Option<String> {
-    let stat = entry::stat(target).ok()?;
-    // The version prefix retires entries written by an older extraction
-    // strategy (the shell used to answer for document types it cannot really
-    // preview).
-    Some(format!("v7|{}|{}|{}|{}", target, stat.mtime_ms, stat.size, size))
-}
-
 fn failed() -> CoreError {
     CoreError::bad_request("THUMBNAIL_FAILED", "无法生成缩略图")
 }
@@ -151,13 +158,22 @@ pub fn thumbnail(target: &str, size: u32) -> Result<Vec<u8>> {
         return Err(CoreError::bad_request("NOT_A_FILE", "文件夹没有缩略图"));
     }
     if !is_thumbnailable(&stat.ext) {
-        return Err(CoreError::bad_request("NOT_AN_IMAGE", "该文件类型没有缩略图"));
+        return Err(CoreError::bad_request(
+            "NOT_AN_IMAGE",
+            "该文件类型没有缩略图",
+        ));
     }
 
-    let key = match key_for(target, size) {
-        Some(key) => key,
-        None => format!("{target}|{size}"),
+    let revision = if OFFICE_EXTENSIONS.contains(&stat.ext.as_str()) || is_text_extension(&stat.ext)
+    {
+        10
+    } else {
+        8
     };
+    let key = format!(
+        "v{revision}|{target}|{}|{}|{size}",
+        stat.mtime_ms, stat.size
+    );
 
     if let Ok(cache) = MEMORY.lock() {
         if let Some(bytes) = cache.get(&key) {
@@ -165,15 +181,14 @@ pub fn thumbnail(target: &str, size: u32) -> Result<Vec<u8>> {
         }
     }
 
-    let disk_path = cache_dir().map(|dir| dir.join(format!("{:016x}.png", fnv1a(&key))));
+    let disk_path = ImageCache::Thumbnails.file(&key);
     if let Some(path) = disk_path.as_ref() {
         if let Ok(bytes) = std::fs::read(path) {
-            // An empty entry is a remembered failure.
-            if bytes.is_empty() {
-                return Err(failed());
+            // Older versions cached temporary extraction failures as empty files.
+            if !bytes.is_empty() {
+                remember(&key, &bytes);
+                return Ok(bytes);
             }
-            remember(&key, &bytes);
-            return Ok(bytes);
         }
     }
 
@@ -194,13 +209,12 @@ pub fn thumbnail(target: &str, size: u32) -> Result<Vec<u8>> {
         bytes = embedded_thumbnail(target, size);
     }
     if bytes.is_none() && OFFICE_EXTENSIONS.contains(&stat.ext.as_str()) {
-        // Some documents only carry an empty white page; that reads worse than
-        // the generated icon, so reject it and let the caller fall back.
-        bytes = shell_thumbnail(target, size).filter(|png| !looks_blank(png));
-        // Word files embed their text, so a page can be drawn even when the
-        // shell has no provider for them.
-        if bytes.is_none() && DOCX_EXTENSIONS.contains(&stat.ext.as_str()) {
-            bytes = docx_thumbnail(target, size);
+        // Use the saved page or the installed Office handler, never reconstructed text.
+        if WORD_PACKAGES.contains(&stat.ext.as_str()) {
+            bytes = word_thumbnail(target, size);
+        }
+        if bytes.is_none() {
+            bytes = shell_thumbnail(target, size).filter(|png| !looks_blank(png));
         }
     }
     if bytes.is_none() && is_text_extension(&stat.ext) {
@@ -218,53 +232,42 @@ pub fn thumbnail(target: &str, size: u32) -> Result<Vec<u8>> {
             }
             Ok(bytes)
         }
-        None => {
-            if let Some(path) = disk_path {
-                let _ = std::fs::write(path, []);
-            }
-            Err(failed())
-        }
+        None => Err(failed()),
     }
 }
 
 fn decode_image(target: &str, size: u32) -> Option<Vec<u8>> {
-    let image = image::open(target).ok()?;
-    let resized = image.thumbnail(size, size);
+    thumbnail_png(&image::open(target).ok()?, size)
+}
+
+fn thumbnail_png(image: &image::DynamicImage, size: u32) -> Option<Vec<u8>> {
     let mut output = Cursor::new(Vec::new());
-    resized.write_to(&mut output, image::ImageFormat::Png).ok()?;
+    // Bound the expensive final filter for large photographs. Never upscale small sources.
+    let edge = image.width().max(image.height());
+    let reduced;
+    let source = if edge > size.saturating_mul(4) {
+        reduced = image.thumbnail(size * 4, size * 4);
+        &reduced
+    } else {
+        image
+    };
+    let resized;
+    let result = if edge > size {
+        resized = source.resize(size, size, image::imageops::FilterType::Lanczos3);
+        &resized
+    } else {
+        source
+    };
+    result.write_to(&mut output, image::ImageFormat::Png).ok()?;
     Some(output.into_inner())
 }
 
-/// Asks the Windows shell for the same thumbnail Explorer would show.
 fn shell_thumbnail(target: &str, size: u32) -> Option<Vec<u8>> {
-    unsafe {
-        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let owned = init.is_ok();
-        let result = (|| {
-            let factory: IShellItemImageFactory =
-                SHCreateItemFromParsingName(&HSTRING::from(target), None).ok()?;
-            let bitmap = factory
-                .GetImage(
-                    SIZE {
-                        cx: size as i32,
-                        cy: size as i32,
-                    },
-                    SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
-                )
-                .ok()?;
-            if bitmap.is_invalid() {
-                return None;
-            }
-            let converted = bitmap_to_rgba(bitmap);
-            let _ = DeleteObject(HGDIOBJ(bitmap.0));
-            let (width, height, rgba) = converted?;
-            encode_png(width, height, &rgba)
-        })();
-        if owned {
-            CoUninitialize();
-        }
-        result
-    }
+    with_com(COINIT_APARTMENTTHREADED, || {
+        let (width, height, rgba) =
+            unsafe { shell_image(target, size as i32, SIIGBF_THUMBNAILONLY) }?;
+        encode_png(width, height, &rgba)
+    })
 }
 
 /// Whether a shell thumbnail is only a white page. Office (and some stale
@@ -295,51 +298,40 @@ fn looks_blank(png: &[u8]) -> bool {
 /// Renders the first page of a PDF with the PDF engine built into Windows
 /// (`Windows.Data.Pdf`), so no external renderer has to be bundled.
 fn pdf_thumbnail(target: &str, size: u32) -> Option<Vec<u8>> {
-    unsafe {
-        let init = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let owned = init.is_ok();
-        let result = (|| {
-            let stream = block_on(
-                FileRandomAccessStream::OpenAsync(
-                    &HSTRING::from(target),
-                    FileAccessMode::Read,
-                )
+    with_com(COINIT_MULTITHREADED, || {
+        let stream = block_on(
+            FileRandomAccessStream::OpenAsync(&HSTRING::from(target), FileAccessMode::Read)
                 .ok()?
                 .into_future(),
-            )
-            .ok()?;
-            let document =
-                block_on(PdfDocument::LoadFromStreamAsync(&stream).ok()?.into_future())
-                    .ok()?;
-            if document.PageCount().ok()? == 0 {
-                return None;
-            }
-            let page = document.GetPage(0).ok()?;
-            let output = InMemoryRandomAccessStream::new().ok()?;
-            block_on(page.RenderToStreamAsync(&output).ok()?.into_future()).ok()?;
-
-            let length = output.Size().ok()?;
-            if length == 0 || length > 32 * 1024 * 1024 {
-                return None;
-            }
-            output.Seek(0).ok()?;
-            let input = output.GetInputStreamAt(0).ok()?;
-            let reader = DataReader::CreateDataReader(&input).ok()?;
-            block_on(reader.LoadAsync(length as u32).ok()?.into_future()).ok()?;
-            let mut rendered = vec![0u8; length as usize];
-            reader.ReadBytes(&mut rendered).ok()?;
-
-            let image = image::load_from_memory(&rendered).ok()?;
-            let resized = image.thumbnail(size, size);
-            let mut png = Cursor::new(Vec::new());
-            resized.write_to(&mut png, image::ImageFormat::Png).ok()?;
-            Some(png.into_inner())
-        })();
-        if owned {
-            CoUninitialize();
+        )
+        .ok()?;
+        let document = block_on(
+            PdfDocument::LoadFromStreamAsync(&stream)
+                .ok()?
+                .into_future(),
+        )
+        .ok()?;
+        if document.PageCount().ok()? == 0 {
+            return None;
         }
-        result
-    }
+        let page = document.GetPage(0).ok()?;
+        let output = InMemoryRandomAccessStream::new().ok()?;
+        block_on(page.RenderToStreamAsync(&output).ok()?.into_future()).ok()?;
+
+        let length = output.Size().ok()?;
+        if length == 0 || length > 32 * 1024 * 1024 {
+            return None;
+        }
+        output.Seek(0).ok()?;
+        let input = output.GetInputStreamAt(0).ok()?;
+        let reader = DataReader::CreateDataReader(&input).ok()?;
+        block_on(reader.LoadAsync(length as u32).ok()?.into_future()).ok()?;
+        let mut rendered = vec![0u8; length as usize];
+        reader.ReadBytes(&mut rendered).ok()?;
+
+        let image = image::load_from_memory(&rendered).ok()?;
+        thumbnail_png(&image, size)
+    })
 }
 
 fn remember(key: &str, bytes: &[u8]) {
@@ -361,10 +353,7 @@ fn embedded_thumbnail(target: &str, size: u32) -> Option<Vec<u8>> {
     if is_blank(&image) {
         return None;
     }
-    let resized = image.thumbnail(size, size);
-    let mut output = Cursor::new(Vec::new());
-    resized.write_to(&mut output, image::ImageFormat::Png).ok()?;
-    Some(output.into_inner())
+    thumbnail_png(&image, size)
 }
 
 /// True for an (almost) uniform white image, ignoring transparency.
@@ -376,9 +365,7 @@ fn is_blank(image: &image::DynamicImage) -> bool {
     let mut sum_squares = 0f32;
     for pixel in small.pixels() {
         let alpha = pixel[3] as f32 / 255.0;
-        let luma = (0.2126 * pixel[0] as f32
-            + 0.7152 * pixel[1] as f32
-            + 0.0722 * pixel[2] as f32)
+        let luma = (0.2126 * pixel[0] as f32 + 0.7152 * pixel[1] as f32 + 0.0722 * pixel[2] as f32)
             * alpha
             + 255.0 * (1.0 - alpha);
         sum += luma;
@@ -415,64 +402,20 @@ fn text_thumbnail(target: &str, size: u32) -> Option<Vec<u8>> {
     render_text_page(&text, size)
 }
 
-/// Word stores its paragraphs in `word/document.xml`; reuse the zip reader so
-/// a DOCX thumbnail needs neither Word nor an external archiver.
-fn docx_thumbnail(target: &str, size: u32) -> Option<Vec<u8>> {
-    let (_, xml) = crate::zip::read_entry(target, &["word/document.xml"])?;
-    let xml = String::from_utf8_lossy(&xml);
-    let xml: String = xml.chars().take(TEXT_MAX_CHARS).collect();
-    let text = xml_to_text(&xml, "</w:p>");
-    render_text_page(&text, size)
-}
-
-/// Turns a WordprocessingML part into plain text. Mirrors the preview panel's
-/// extractor so both surfaces agree on what the first page says.
-fn xml_to_text(xml: &str, paragraph: &str) -> String {
-    let prepared = xml
-        .replace(paragraph, "\n")
-        .replace("<w:p/>", "\n")
-        .replace("<w:p />", "\n")
-        .replace("<w:br/>", "\n")
-        .replace("<w:br />", "\n")
-        .replace("<w:tab/>", "\t")
-        .replace("<w:tab />", "\t");
-
-    let mut out = String::with_capacity(prepared.len() / 2);
-    let mut depth = 0u32;
-    for ch in prepared.chars() {
-        match ch {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
-            _ if depth == 0 => out.push(ch),
-            _ => {}
-        }
+fn word_thumbnail(target: &str, size: u32) -> Option<Vec<u8>> {
+    let (_, bytes) = crate::zip::read_entry(
+        target,
+        &[
+            "docProps/thumbnail.jpeg",
+            "docProps/thumbnail.jpg",
+            "docProps/thumbnail.png",
+        ],
+    )?;
+    let preview = image::load_from_memory(&bytes).ok()?;
+    if is_blank(&preview) {
+        return None;
     }
-
-    let decoded = out
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&");
-
-    // Word emits one empty paragraph for every visual gap; keep at most one.
-    let mut cleaned = String::with_capacity(decoded.len());
-    let mut blanks = 0usize;
-    for line in decoded.lines() {
-        let line = line.trim_end();
-        if line.trim().is_empty() {
-            blanks += 1;
-            if blanks > 1 {
-                continue;
-            }
-            cleaned.push('\n');
-        } else {
-            blanks = 0;
-            cleaned.push_str(line);
-            cleaned.push('\n');
-        }
-    }
-    cleaned.trim().to_string()
+    thumbnail_png(&preview, size)
 }
 
 fn render_text_page(text: &str, size: u32) -> Option<Vec<u8>> {
@@ -503,14 +446,7 @@ fn render_text_page(text: &str, size: u32) -> Option<Vec<u8>> {
     // A4-ish portrait: taller than wide, like the page the file would print on.
     let height = size.clamp(96, 1024);
     let width = ((height as f32) * 0.72).round() as u32;
-    let mut page =
-        image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
-
-    // Subtle page edge so white paper still reads on a light background.
-    fill_rect(&mut page, 0, 0, width, 1, image::Rgba([226, 226, 230, 255]), 0);
-    fill_rect(&mut page, 0, height - 1, width, 1, image::Rgba([226, 226, 230, 255]), 0);
-    fill_rect(&mut page, 0, 0, 1, height, image::Rgba([226, 226, 230, 255]), 0);
-    fill_rect(&mut page, width - 1, 0, 1, height, image::Rgba([226, 226, 230, 255]), 0);
+    let mut page = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
 
     let margin_x = (width as f32 * 0.11).round().max(6.0);
     let content_width = (width as f32 - margin_x * 2.0).max(8.0);
@@ -548,13 +484,7 @@ fn render_text_page(text: &str, size: u32) -> Option<Vec<u8>> {
         let x = margin_x as u32 + offset.min(content_width as u32 / 2);
         let bar_width = bar_width.min(content_width as u32 - (x - margin_x as u32));
         fill_rect(
-            &mut page,
-            x,
-            y as u32,
-            bar_width,
-            bar_height,
-            colour,
-            radius,
+            &mut page, x, y as u32, bar_width, bar_height, colour, radius,
         );
         y += gap;
     }
@@ -763,7 +693,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_blank, render_text_page, xml_to_text};
+    use super::{is_blank, render_text_page};
 
     #[test]
     fn a_white_page_is_blank_but_text_is_not() {
@@ -793,17 +723,5 @@ mod tests {
             .filter(|pixel| pixel[0] < 200)
             .count();
         assert!(ink > 20, "the page should carry visible rules, got {ink}");
-    }
-
-    #[test]
-    fn xml_to_text_keeps_paragraphs_and_decodes_entities() {
-        let xml = concat!(
-            "<?xml version=\"1.0\"?><w:document><w:body>",
-            "<w:p><w:r><w:t>Hello</w:t></w:r>",
-            "<w:r><w:t xml:space=\"preserve\"> world</w:t></w:r></w:p>",
-            "<w:p/><w:p><w:r><w:t>A &amp; B &lt;tag&gt;</w:t></w:r></w:p>",
-            "</w:body></w:document>"
-        );
-        assert_eq!(xml_to_text(xml, "</w:p>"), "Hello world\n\nA & B <tag>");
     }
 }

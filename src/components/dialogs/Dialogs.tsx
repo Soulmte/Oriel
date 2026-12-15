@@ -148,7 +148,7 @@ export function Dialogs() {
   const removeDialog = active?.kind === "confirm-remove" ? active : null;
   const purgeDialog = active?.kind === "confirm-purge" ? active : null;
   const closeTabDialog = active?.kind === "confirm-close-tab" ? active : null;
-  const closeTab = useExplorer((state) => state.closeTab);
+  const closeTabs = useExplorer((state) => state.closeTabs);
 
   const entry = shown?.kind === "rename" ? shown.entry : null;
   const isDirectory =
@@ -344,7 +344,7 @@ export function Dialogs() {
                     : `将永久删除 ${purgeDialog.ids.length} 个项目，此操作无法撤销`}
                 </p>
               </Modal.Body>
-              <Modal.Footer className={FOOTER}>
+              <Modal.Footer className={`${FOOTER} permanent-delete-actions`}>
                 <Button className={SECONDARY} onPress={closeDialog}>
                   取消
                 </Button>
@@ -376,10 +376,11 @@ export function Dialogs() {
                   取消
                 </Button>
                 <Button
+                  className={PRIMARY}
                   onPress={() => {
-                    const { tabId } = closeTabDialog;
+                    const { tabId, tabIds } = closeTabDialog;
                     closeDialog();
-                    closeTab(tabId, true);
+                    closeTabs(tabIds ?? [tabId], true);
                   }}
                 >
                   关闭标签页
@@ -412,12 +413,12 @@ export function Dialogs() {
                   )}
                 </ul>
               </Modal.Body>
-              <Modal.Footer className={FOOTER}>
+              <Modal.Footer className={removeDialog.permanent ? `${FOOTER} permanent-delete-actions` : FOOTER}>
                 <Button className={SECONDARY} onPress={closeDialog}>
                   取消
                 </Button>
                 <Button
-                  className={removeDialog.permanent ? DESTRUCTIVE : undefined}
+                  className={removeDialog.permanent ? DESTRUCTIVE : PRIMARY}
                   onPress={() => {
                     const paths = [...removeDialog.paths];
                     const permanent = removeDialog.permanent;

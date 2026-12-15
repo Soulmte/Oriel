@@ -36,6 +36,7 @@ export function useAppearanceEffects(): void {
     // The selection wash mixes each stop with transparency, so it needs the
     // second stop on its own.
     root.style.setProperty("--accent-to", appearance.accentTo || color);
+    root.toggleAttribute("data-accent-gradient", Boolean(appearance.accentTo));
   }, [appearance.accent, appearance.customAccent, appearance.accentTo]);
 
   useEffect(() => {

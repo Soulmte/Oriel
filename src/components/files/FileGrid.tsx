@@ -136,7 +136,7 @@ function GridTile({
               entry={entry}
               showExtensions={showExtensions}
               multiline
-              className="w-full justify-center text-[12px] leading-4 text-mac-text"
+              className="w-full shrink-0 justify-center text-[12px] leading-[18px] text-mac-text"
             />
           )}
         </span>

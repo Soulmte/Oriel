@@ -1,3 +1,4 @@
+import { SidebarSample } from "./SettingsSamples";
 import { useExplorer } from "../../store/explorer";
 import {
   SETTINGS_BUTTON,
@@ -30,6 +31,10 @@ export function SettingsSidebar() {
         detail="常用位置、收藏与各分区的显示方式"
       />
 
+      <SettingsSection title="侧边栏预览">
+        <SidebarSample />
+      </SettingsSection>
+
       <SettingsSection title="常用位置">
         <SettingsRow title="显示「常用位置」" detail="个人、桌面、下载等系统目录">
           <SettingsSwitch
@@ -44,7 +49,7 @@ export function SettingsSidebar() {
           detail="取消勾选只会从侧边栏隐藏，仍可通过地址栏进入"
         >
           <div className="flex flex-col items-end gap-2">
-            <div className="grid min-w-[300px] max-w-[420px] grid-cols-3 gap-x-4 gap-y-2">
+            <div className="grid w-[320px] max-w-full grid-cols-[repeat(auto-fit,minmax(86px,1fr))] gap-x-3 gap-y-2">
               {specials.length === 0 && (
                 <span className="col-span-3 text-[12px] text-mac-muted">
                   正在加载…
@@ -63,7 +68,7 @@ export function SettingsSidebar() {
                       onChange={() =>
                         setSpecialFolderVisible(folder.id, !visible)
                       }
-                      className="size-3.5 shrink-0 accent-[#0a84ff]"
+                      className="size-3.5 shrink-0 accent-mac-blue"
                     />
                     <span className="truncate">{folder.name}</span>
                   </label>

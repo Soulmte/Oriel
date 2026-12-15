@@ -71,6 +71,19 @@ export const DENSITY_ROW_HEIGHT: Record<ListDensity, number> = {
 /** Continuous ranges for the view-size controls (Ctrl + wheel / sliders). */
 export const GRID_ICON_RANGE = { min: 32, max: 88, step: 4 } as const;
 export const LIST_ROW_RANGE = { min: 22, max: 48, step: 2 } as const;
+
+/** Keep the default 30px row at 18px artwork and 12.5px text. */
+export function listMetrics(rowHeight: number) {
+  const delta = rowHeight - DENSITY_ROW_HEIGHT.comfortable;
+  const fontSize = 12.5 + delta * 0.2;
+  const lineHeight = Math.ceil(fontSize * 1.4);
+  return {
+    height: rowHeight,
+    iconSize: Math.round(18 + delta * (delta < 0 ? 0.5 : 1)),
+    fontSize,
+    lineHeight,
+  };
+}
 export const GALLERY_ITEM_RANGE = { min: 88, max: 168, step: 8 } as const;
 export const COLUMN_WIDTH_RANGE = { min: 180, max: 360, step: 8 } as const;
 
@@ -156,6 +169,8 @@ export const ACCENT_SWATCHES: string[] = [
   "#0ea5e9",
   "#64748b",
   "#8e8e93",
+  "#2348b5", "#5441cc", "#9239ad", "#bb2968",
+  "#be4033", "#bb7415", "#16835e", "#13768b",
 ];
 
 /** Two-stop accents; the first stop becomes the UI colour, the second only the gradient. */
@@ -164,6 +179,14 @@ export const ACCENT_GRADIENTS: Array<{ label: string; from: string; to: string }
   { label: "日落", from: "#ff7a45", to: "#ff3d7f" },
   { label: "薄荷", from: "#30c85a", to: "#0ea5e9" },
   { label: "霓虹", from: "#b45cff", to: "#ff9f0a" },
+  { label: "深海", from: "#2156bb", to: "#00b9cb" },
+  { label: "鸢尾", from: "#5749ce", to: "#d560bb" },
+  { label: "玫瑰", from: "#bc305b", to: "#ff8692" },
+  { label: "琥珀", from: "#d15916", to: "#efb733" },
+  { label: "松林", from: "#147665", to: "#76c44b" },
+  { label: "潮汐", from: "#147fa0", to: "#2bd4ae" },
+  { label: "暮光", from: "#404995", to: "#9581fa" },
+  { label: "山雾", from: "#485469", to: "#92aabb" },
 ];
 
 /** `hsl` → `#rrggbb`, for the hue slider. */

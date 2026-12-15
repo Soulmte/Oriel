@@ -60,7 +60,12 @@ fn parse_sidecar(buffer: &[u8]) -> Option<(u64, i64, String)> {
     };
 
     let (offset, length) = if name_bytes == 0 || name_offset + name_bytes > buffer.len() {
-        (if version >= 2 { 28 } else { 24 }, buffer.len().saturating_sub(if version >= 2 { 28 } else { 24 }))
+        (
+            if version >= 2 { 28 } else { 24 },
+            buffer
+                .len()
+                .saturating_sub(if version >= 2 { 28 } else { 24 }),
+        )
     } else {
         (name_offset, name_bytes)
     };
@@ -152,7 +157,7 @@ pub fn list() -> RecycleList {
         }
     }
 
-    items.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
+    items.sort_by_key(|item| std::cmp::Reverse(item.deleted_at));
     let total = items.len() as u64;
     RecycleList {
         items,
@@ -210,7 +215,12 @@ pub fn restore(ids: &[String]) -> (Vec<String>, Vec<Skipped>) {
             }
             Err(_) => {
                 // Cross-volume restore: copy then delete.
-                match crate::fsops::copy_tree(&item.data_path, &item.original_path, &crate::fsops::Free, &mut |_| {}) {
+                match crate::fsops::copy_tree(
+                    &item.data_path,
+                    &item.original_path,
+                    &crate::fsops::Free,
+                    &mut |_| {},
+                ) {
                     Ok(()) => {
                         let _ = crate::fsops::remove_permanent(&item.data_path);
                         let _ = fs::remove_file(&item.meta_path);

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useExplorer } from "./store/explorer";
 import { isSecondaryWindow, isTauri, openWindowAt } from "./lib/window";
 import type { StartupTarget } from "./lib/system";
@@ -21,18 +21,19 @@ import { Dialogs } from "./components/dialogs/Dialogs";
 import { BatchRenameDialog } from "./components/dialogs/BatchRenameDialog";
 import { ToastHost } from "./components/shared/ToastHost";
 import { UpdatePopup } from "./components/dialogs/UpdatePopup";
-import { SettingsPage } from "./components/settings/SettingsPage";
 import { HomePage } from "./components/pages/HomePage";
 import { RecycleBin } from "./components/pages/RecycleBin";
-import { ProcessesPage } from "./components/tools/ProcessesPage";
-import { PortsPage } from "./components/tools/PortsPage";
-import { DiskCleanupPage } from "./components/tools/DiskCleanupPage";
-import { UninstallerPage } from "./components/tools/UninstallerPage";
-import { DuplicatesPage } from "./components/tools/DuplicatesPage";
-import { ImageBedPage } from "./components/tools/ImageBedPage";
 import { OperationsPanel } from "./components/shared/OperationsPanel";
 import { MultiPane } from "./components/files/multi/MultiPane";
 import { SplitToolbar } from "./components/files/multi/SplitToolbar";
+
+const SettingsPage = lazy(() => import("./components/settings/SettingsPage").then(m => ({ default: m.SettingsPage })));
+const ProcessesPage = lazy(() => import("./components/tools/ProcessesPage").then(m => ({ default: m.ProcessesPage })));
+const PortsPage = lazy(() => import("./components/tools/PortsPage").then(m => ({ default: m.PortsPage })));
+const DiskCleanupPage = lazy(() => import("./components/tools/DiskCleanupPage").then(m => ({ default: m.DiskCleanupPage })));
+const UninstallerPage = lazy(() => import("./components/tools/UninstallerPage").then(m => ({ default: m.UninstallerPage })));
+const DuplicatesPage = lazy(() => import("./components/tools/DuplicatesPage").then(m => ({ default: m.DuplicatesPage })));
+const ImageBedPage = lazy(() => import("./components/tools/ImageBedPage").then(m => ({ default: m.ImageBedPage })));
 
 function ExplorerShell() {
   const init = useExplorer((state) => state.init);
@@ -125,6 +126,7 @@ function ExplorerShell() {
           data-file-canvas={route === "files" ? "" : undefined}
           className="relative flex min-w-0 flex-1 flex-col bg-mac-canvas"
         >
+          <Suspense fallback={<div role="status" className="m-auto text-sm text-mac-muted">正在加载…</div>}>
           {route === "home" ? (
             <HomePage />
           ) : route === "settings" ? (
@@ -160,6 +162,7 @@ function ExplorerShell() {
               <StatusBar />
             </>
           )}
+          </Suspense>
         </main>
       </div>
       <OperationsPanel />

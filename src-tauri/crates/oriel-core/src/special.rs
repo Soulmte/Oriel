@@ -92,8 +92,7 @@ fn is_dir(target: &str) -> bool {
 pub fn list() -> Vec<SpecialFolder> {
     let home = env_path("USERPROFILE").unwrap_or_default();
     let one_drive = env_path("OneDrive").unwrap_or_else(|| join(&home, "OneDrive"));
-    let program_files =
-        env_path("ProgramFiles").unwrap_or_else(|| "C:\\Program Files".to_string());
+    let program_files = env_path("ProgramFiles").unwrap_or_else(|| "C:\\Program Files".to_string());
     let temp = env::temp_dir().to_string_lossy().to_string();
 
     let mut out = Vec::new();

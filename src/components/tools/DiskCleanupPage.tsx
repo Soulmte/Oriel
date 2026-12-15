@@ -1192,7 +1192,7 @@ export function DiskCleanupPage() {
                   <p className="text-[10.5px] leading-4 text-[#c77700] dark:text-[#ffb340]">
                     将永久删除所选内容，未保存的文件请先保存。
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="permanent-delete-actions flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void clean()}

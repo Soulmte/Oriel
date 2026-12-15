@@ -129,14 +129,18 @@ fn read_list(handle: u32, service_pid: u32) -> Result<Vec<LockEntry>> {
             protected: pid == 4 || processes::is_protected(&name),
             path: image_path,
             app_type: app_type(info.ApplicationType.0),
-            service: if service.is_empty() { None } else { Some(service) },
+            service: if service.is_empty() {
+                None
+            } else {
+                Some(service)
+            },
             restartable: info.bRestartable.as_bool(),
             oriel: pid == service_pid,
             name,
         });
     }
 
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items.sort_by_key(|a| a.name.to_lowercase());
     Ok(items)
 }
 
@@ -151,7 +155,7 @@ pub fn who_locks(path: &str, service_pid: u32) -> Result<LockList> {
         return Err(CoreError::not_found("找不到这个文件或文件夹"));
     }
 
-    let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = crate::wide(target);
     let mut handle = 0u32;
     let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
 

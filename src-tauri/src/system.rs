@@ -3,15 +3,14 @@
 //! The web UI is only half of a file manager: the service that reads the disk
 //! has to run before the window is useful, the window has to survive a close to
 //! tray, and Windows has to be told that Oriel exists as a handler. This module
-//! owns that: it boots the embedded Rust service, exposes tray/autostart/handler
-//! toggles as commands, and keeps the shell integration together.
+//! exposes tray, autostart and file handler settings as Tauri commands.
 
-use std::net::TcpStream;
+use oriel_core::wide;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -79,148 +78,12 @@ pub struct ShellPrefsDto {
     default_handler: bool,
 }
 
-/// Tauri resolves paths with the verbatim `\\?\` prefix, which Node's ESM
-/// loader does not understand; strip it before handing paths to the service.
+/// Strip the Windows verbatim prefix before constructing installer arguments.
 fn plain(path: PathBuf) -> PathBuf {
-    let text = path.to_string_lossy().to_string();
+    let text = path.to_string_lossy();
     match text.strip_prefix(r"\\?\") {
         Some(rest) => PathBuf::from(rest),
         None => path,
-    }
-}
-
-fn api_port() -> u16 {
-    std::env::var("ORIEL_PORT")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(8787)
-}
-
-fn api_ready(port: u16) -> bool {
-    let address = format!("127.0.0.1:{port}");
-    let Ok(socket) = address.parse() else {
-        return false;
-    };
-    TcpStream::connect_timeout(&socket, Duration::from_millis(180)).is_ok()
-}
-
-/// Version reported by a live service on `port`, or `None` when the listener is
-/// gone or is not answering our health endpoint.
-///
-/// A plain connect is not enough: right after an elevation restart the old
-/// process can still hold the port for a moment, and a half-dead service would
-/// leave every later request hanging.
-fn health_version(port: u16) -> Option<String> {
-    use std::io::{Read, Write};
-
-    let address = format!("127.0.0.1:{port}");
-    let socket = address.parse().ok()?;
-    let mut stream = TcpStream::connect_timeout(&socket, Duration::from_millis(400)).ok()?;
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
-    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
-    stream
-        .write_all(b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
-        .ok()?;
-
-    let mut buffer = String::new();
-    (&mut stream).take(4096).read_to_string(&mut buffer).ok()?;
-    let start = buffer.find("\"version\"")?;
-    let rest = &buffer[start + "\"version\"".len()..];
-    let rest = rest.trim_start().strip_prefix(':')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    Some(rest[..rest.find('"')?].to_string())
-}
-
-fn wait_for_port_to_free(port: u16, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while Instant::now() < deadline {
-        if !api_ready(port) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(150));
-    }
-    !api_ready(port)
-}
-
-/// The HTTP service gets its own runtime instead of sharing Tauri's.
-///
-/// After an elevation relaunch Tauri's shared runtime can end up with a wedged
-/// blocking pool: `spawn_blocking` then returns a handle that never resolves, so
-/// every endpoint that touches the disk (listing, processes, cleanup, ACLs)
-/// stays pending forever while `/api/health` still answers. Serving on a
-/// dedicated runtime keeps the service isolated from that state.
-fn service_runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .thread_name("oriel-service")
-            .build()
-            .expect("service runtime")
-    })
-}
-
-/// A healthy pool answers a trivial blocking task at once. Logging a failure
-/// points a future "every tool spins" report at the real cause.
-fn probe_blocking_pool() {
-    let ok = service_runtime().block_on(async {
-        tokio::time::timeout(
-            Duration::from_secs(3),
-            tokio::task::spawn_blocking(|| ()),
-        )
-        .await
-        .is_ok()
-    });
-    if !ok {
-        log("service blocking pool did not respond");
-    }
-}
-
-/// Starts the embedded service unless a matching one already answers.
-pub fn ensure_service(app: &AppHandle) {
-    let port = api_port();
-    let expected = app.package_info().version.to_string();
-
-    if let Some(version) = health_version(port) {
-        if version == expected {
-            log("service already running");
-            return;
-        }
-        log(&format!(
-            "stale service {version} on {port}, waiting for it to exit"
-        ));
-        wait_for_port_to_free(port, Duration::from_secs(10));
-    } else if api_ready(port) {
-        // Something listens but does not answer `/api/health`: most likely the
-        // previous instance finishing its shutdown.
-        log(&format!("port {port} held by an unresponsive listener"));
-        wait_for_port_to_free(port, Duration::from_secs(10));
-    }
-
-    for attempt in 1..=3 {
-        // The updater reads its mirror settings from `option_env!` in
-        // oriel-service; do not shadow them with runtime overrides here.
-        let state = oriel_service::AppState::new(port, expected.clone());
-        service_runtime().spawn(async move {
-            let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-            if let Err(error) = oriel_service::serve(state, address).await {
-                log(&format!("service stopped: {error}"));
-            }
-        });
-
-        // Wait briefly so the first paint already has a live service.
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < deadline {
-            if health_version(port).as_deref() == Some(expected.as_str()) {
-                log(&format!("service ready on {port} (attempt {attempt})"));
-                probe_blocking_pool();
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(120));
-        }
-
-        log(&format!("service did not answer on attempt {attempt}"));
-        wait_for_port_to_free(port, Duration::from_secs(3));
     }
 }
 
@@ -279,7 +142,7 @@ fn reg(args: &[&str]) -> Command {
     command
 }
 
-fn log(message: &str) {
+pub(super) fn log(message: &str) {
     // A packaged app has no console: leave a breadcrumb for support instead.
     if let Ok(dir) = std::env::var("TEMP") {
         let path = std::path::Path::new(&dir).join("oriel-sidecar.log");
@@ -289,19 +152,21 @@ fn log(message: &str) {
             .open(path)
         {
             use std::io::Write;
-            let _ = writeln!(file, "[{}] {message}", std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0));
+            let _ = writeln!(
+                file,
+                "[{}] {message}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            );
         }
     }
 }
 
-
-
 /* ------------------------------------------------------------------ tray */
 
-fn show_window(app: &AppHandle) {
+pub(super) fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
@@ -511,11 +376,10 @@ pub fn run_elevate_helper(parent_pid: u32) {
         }
         result
     };
-    log(&format!("elevate: ShellExecuteEx runas ok={}", result.is_ok()));
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
+    log(&format!(
+        "elevate: ShellExecuteEx runas ok={}",
+        result.is_ok()
+    ));
 }
 
 /* ------------------------------------------------------- single instance */
@@ -544,12 +408,10 @@ pub fn forward_to_running_instance() -> Forwarded {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
     use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-    use windows::Win32::System::Threading::{
-        OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS,
-    };
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS};
     use windows::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId,
-        SendMessageTimeoutW, SMTO_NORMAL, WM_COPYDATA,
+        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW,
+        SMTO_NORMAL, WM_COPYDATA,
     };
 
     let mutex_name = wide(&format!("{APP_IDENTIFIER}-sim"));
@@ -573,13 +435,8 @@ pub fn forward_to_running_instance() -> Forwarded {
     // it instead of treating a starting instance as absent.
     let mut hwnd = HWND::default();
     for _ in 0..40 {
-        hwnd = unsafe {
-            FindWindowW(
-                PCWSTR(class_name.as_ptr()),
-                PCWSTR(window_name.as_ptr()),
-            )
-        }
-        .unwrap_or_default();
+        hwnd = unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR(window_name.as_ptr())) }
+            .unwrap_or_default();
         if !hwnd.is_invalid() {
             break;
         }
@@ -651,9 +508,7 @@ pub fn forward_to_running_instance() -> Forwarded {
 #[cfg(windows)]
 pub fn relaunch_elevated_instance() {
     use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{
-        ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
-    };
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     let Ok(exe) = std::env::current_exe() else {
@@ -693,8 +548,7 @@ pub fn relaunch_elevated_instance() {
 #[tauri::command]
 pub fn restart_service(app: AppHandle) -> Result<(), String> {
     oriel_core::icons::clear_cache();
-    let handle = app.clone();
-    std::thread::spawn(move || ensure_service(&handle));
+    crate::service::start(app);
     Ok(())
 }
 
@@ -806,13 +660,21 @@ pub fn tray_present(state: &State<'_, TrayHandle>) -> bool {
 pub fn set_folder_handler(enabled: bool) -> Result<bool, String> {
     let exe = current_exe_quoted();
     let targets = [
-        (r"HKCU\Software\Classes\Directory\shell\Oriel", "%1", "用 Oriel 打开"),
+        (
+            r"HKCU\Software\Classes\Directory\shell\Oriel",
+            "%1",
+            "用 Oriel 打开",
+        ),
         (
             r"HKCU\Software\Classes\Directory\Background\shell\Oriel",
             "%V",
             "用 Oriel 打开",
         ),
-        (r"HKCU\Software\Classes\Drive\shell\Oriel", "%1", "用 Oriel 打开"),
+        (
+            r"HKCU\Software\Classes\Drive\shell\Oriel",
+            "%1",
+            "用 Oriel 打开",
+        ),
         // Files open their folder with the file selected (see `path_arg`).
         (
             r"HKCU\Software\Classes\*\shell\Oriel",
@@ -823,17 +685,7 @@ pub fn set_folder_handler(enabled: bool) -> Result<bool, String> {
 
     for (key, argument, label) in targets {
         if enabled {
-            let _ = reg(&[
-                "add",
-                key,
-                "/ve",
-                "/t",
-                "REG_SZ",
-                "/d",
-                label,
-                "/f",
-            ])
-            .status();
+            let _ = reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", label, "/f"]).status();
             let _ = reg(&[
                 "add",
                 &format!("{key}\\Icon"),
@@ -875,7 +727,7 @@ pub fn open_log_folder() -> Result<(), String> {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|error| error.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(windows))]
     {
@@ -941,10 +793,10 @@ fn notify_shell_of_associations() {
 }
 
 fn default_handler_installed() -> bool {
-    let Some(name) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.file_name().map(|name| name.to_string_lossy().to_lowercase()))
-    else {
+    let Some(name) = std::env::current_exe().ok().and_then(|exe| {
+        exe.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    }) else {
         return false;
     };
     registry_default_value(DIRECTORY_OPEN_KEY)
@@ -971,7 +823,10 @@ pub fn repair_default_handler() {
         // Oriel on every USB insert. Drop that override once, if it is ours.
         let ours = std::env::current_exe()
             .ok()
-            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_lowercase()))
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+            })
             .map(|name| {
                 registry_default_value(DRIVE_OPEN_KEY)
                     .map(|value| value.to_lowercase().contains(&name))
@@ -979,12 +834,7 @@ pub fn repair_default_handler() {
             })
             .unwrap_or(false);
         if ours {
-            let _ = reg(&[
-                "delete",
-                r"HKCU\Software\Classes\Drive\shell\open",
-                "/f",
-            ])
-            .status();
+            let _ = reg(&["delete", r"HKCU\Software\Classes\Drive\shell\open", "/f"]).status();
         }
         let _ = set_default_file_manager(true);
     }
@@ -1015,7 +865,10 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
         // have registered the name and we must not clobber it.
         let ours = std::env::current_exe()
             .ok()
-            .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_lowercase()))
+            .and_then(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+            })
             .map(|name| {
                 registry_default_value(EXPLORER_APP_PATH)
                     .map(|value| value.to_lowercase().contains(&name))
@@ -1104,11 +957,7 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
     // (key, value name — None means the key's default value, data)
     let entries: Vec<(String, Option<&str>, String)> = vec![
         (prog_id.to_string(), None, "Oriel 文件夹".into()),
-        (
-            format!("{prog_id}\\DefaultIcon"),
-            None,
-            format!("{exe},0"),
-        ),
+        (format!("{prog_id}\\DefaultIcon"), None, format!("{exe},0")),
         (
             format!("{prog_id}\\shell\\open\\command"),
             None,
@@ -1134,23 +983,8 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
     for (key, name, value) in entries {
         let mut args: Vec<&str> = vec!["add", key.as_str()];
         match name {
-            Some(name) => args.extend([
-                "/v",
-                name,
-                "/t",
-                "REG_SZ",
-                "/d",
-                value.as_str(),
-                "/f",
-            ]),
-            None => args.extend([
-                "/ve",
-                "/t",
-                "REG_SZ",
-                "/d",
-                value.as_str(),
-                "/f",
-            ]),
+            Some(name) => args.extend(["/v", name, "/t", "REG_SZ", "/d", value.as_str(), "/f"]),
+            None => args.extend(["/ve", "/t", "REG_SZ", "/d", value.as_str(), "/f"]),
         }
         let _ = reg(&args).status();
     }
@@ -1173,10 +1007,6 @@ pub fn set_default_file_manager(enabled: bool) -> Result<bool, String> {
 }
 
 /* ----------------------------------------------------------------- setup */
-
-pub fn shutdown(_app: &AppHandle) {
-    // Nothing to tear down: the service is a task inside this process.
-}
 
 pub fn handle_window_event(window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
@@ -1215,8 +1045,7 @@ mod tests {
     fn registry_value_round_trips() {
         let key = r"HKCU\Software\Classes\Oriel.TestProbe";
         let value = r#""C:\Program Files\Oriel\oriel.exe" "%1""#;
-        let status = reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"])
-            .status();
+        let status = reg(&["add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"]).status();
         if !status.map(|status| status.success()).unwrap_or(false) {
             // No registry access in this environment; nothing to assert.
             return;

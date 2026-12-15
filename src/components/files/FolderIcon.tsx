@@ -1,166 +1,88 @@
+import { useId } from "react";
 import { clsx } from "clsx";
 
-/**
- * Finder-style folder with a landscape A4 sheet (ratio ~1.414:1) peeking out
- * when `hasContent` is true.
- */
+const marks = {
+  denied: { label: "禁止访问", path: "M50 34a18 18 0 1 0 0 36a18 18 0 1 0 0-36M37 39l26 26" },
+  custom: { label: "单独设置的权限", path: "M50 33Q58 38 66 39V50Q66 63 50 72Q34 63 34 50V39Q42 38 50 33ZM50 43V59" },
+  readonly: { label: "只读", path: "M40 48V43a10 10 0 0 1 20 0V48M37 48H63Q66 48 66 51V66Q66 69 63 69H37Q34 69 34 66V51Q34 48 37 48Z" },
+  link: { label: "链接", path: "M36 66L64 38M38 38H64V64" },
+  cloud: { label: "云端文件夹", path: "M37 65a10 10 0 0 1-1-20a15 15 0 0 1 29 2a9 9 0 0 1-1 18Z" },
+  offline: { label: "离线文件夹", path: "M33 36L67 69M39 65a10 10 0 0 1-4-20M43 38a15 15 0 0 1 22 9a9 9 0 0 1 5 15M38 65H56" },
+};
+
+/** Keep the tab silhouette unchanged when the folder content probe completes. */
 export function FolderIcon({
   size = 16,
   selected = false,
   hasContent = false,
+  mark,
+  hidden = false,
   className,
 }: {
   size?: number;
-  /** Selected rows sit on an accent fill, so the folder turns a lit white. */
   selected?: boolean;
-  /** A landscape A4 sheet peeks out of the top when the directory holds anything. */
   hasContent?: boolean;
+  mark?: keyof typeof marks;
+  hidden?: boolean;
   className?: string;
 }) {
-  const width = size;
-  const height = size * 0.82;
-  const radius = Math.max(2, size * 0.13);
-
-  // 横版 A4 比例：宽 / 高 ≈ 297 / 210 = 1.414
-  const a4Ratio = 297 / 210;
-  const paperWidth = Math.min(width * 0.72, Math.max(size * 0.56, width * 0.66));
-  const paperHeight = paperWidth / a4Ratio;
-  const paperLeft = (width - paperWidth) * 0.52;
-  const paperTop = height * 0.04;
-
-  const fold = Math.max(1.8, Math.min(paperWidth, paperHeight) * 0.22);
-
-  const backFill = selected
-    ? "linear-gradient(180deg, rgba(255,255,255,0.92), rgba(214,230,255,0.88))"
-    : "linear-gradient(180deg, color-mix(in srgb, var(--folder-tint) 46%, white), var(--folder-tint))";
-
-  const tabFill = selected
-    ? "rgba(255,255,255,0.85)"
-    : "color-mix(in srgb, var(--folder-tint) 58%, white)";
-
-  const frontFill = selected
-    ? "linear-gradient(180deg, #ffffff 0%, #f1f7ff 54%, #cfe3ff 100%)"
-    : "linear-gradient(180deg, color-mix(in srgb, var(--folder-tint) 42%, white) 0%, var(--folder-tint) 48%, color-mix(in srgb, var(--folder-tint) 76%, black) 100%)";
-
-  const paperBg = selected
-    ? "linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)"
-    : "linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)";
-
-  const paperShadow = selected
-    ? "0 0 0 0.75px rgba(15, 52, 110, 0.24), 0 1px 2px rgba(15, 52, 110, 0.16)"
-    : "0 0 0 0.75px rgba(15, 23, 42, 0.16), 0 1px 2px rgba(15, 23, 42, 0.12)";
-
-  const frontShadow = selected
-    ? "inset 0 1px 0 rgba(255,255,255,1), inset 0 -1px 0 rgba(20, 68, 145, 0.22), 0 0 0 0.5px rgba(20, 68, 145, 0.14), 0 1.5px 3px rgba(10, 40, 90, 0.28)"
-    : "inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -1px 0 rgba(0,0,0,0.08), 0 1px 1.5px rgba(0,0,0,0.18)";
+  const id = useId();
+  const small = size < 24;
+  const tint = "var(--folder-tint, var(--color-mac-blue, #0a84ff))";
+  const back = selected ? "#a2bbd8" : `color-mix(in srgb, ${tint} 78%, #102638)`;
+  const light = selected ? "#fff" : `color-mix(in srgb, ${tint} 48%, white)`;
+  const base = selected ? "#daeaff" : `color-mix(in srgb, var(--accent-to, ${tint}) 90%, white)`;
 
   return (
-    <span
-      aria-hidden="true"
-      className={clsx("relative block shrink-0 select-none", className)}
-      style={{ width, height }}
+    <svg
+      aria-hidden={!mark && !hidden}
+      role={mark || hidden ? "img" : undefined}
+      aria-label={[hidden && "隐藏", mark && marks[mark].label, "文件夹"].filter(Boolean).join(" ")}
+      focusable="false"
+      className={clsx("block shrink-0 select-none", className)}
+      width={size}
+      height={size * 0.82}
+      viewBox="0 0 100 82"
     >
-      {/* 文件夹左侧 Tab */}
-      <span
-        className="absolute"
-        style={{
-          left: 0,
-          top: height * 0.06,
-          width: width * 0.42,
-          height: height * 0.24,
-          borderRadius: `${radius}px ${radius}px 0 0`,
-          background: tabFill,
-        }}
+      {mark && <title>{marks[mark].label}</title>}
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="0.65" y2="1">
+          <stop stopColor={light} />
+          <stop offset="1" stopColor={base} />
+        </linearGradient>
+      </defs>
+      <g className={hidden ? "hidden-entry-art" : undefined}
+        style={hidden ? { filter: `saturate(0.55) blur(${small ? 1.5 : 1}px)` } : undefined}>
+      <path
+        fill={back}
+        d="M2 14Q2 3 13 3H34C42 3 43 12 51 12H87Q98 12 98 23V65H2Z"
       />
-
-      {/* 文件夹后背板 */}
-      <span
-        className="absolute"
-        style={{
-          left: 0,
-          top: height * 0.14,
-          width,
-          height: height * 0.58,
-          borderRadius: radius,
-          background: backFill,
-        }}
-      />
-
-      {/* 横版 A4 纸张：仅在有内容时探出 */}
       {hasContent && (
-        <span
-          className="absolute overflow-hidden"
-          style={{
-            left: paperLeft,
-            top: paperTop,
-            width: paperWidth,
-            height: paperHeight,
-            borderRadius: Math.max(1.2, size * 0.05),
-            background: paperBg,
-            transform: "rotate(-2.5deg)",
-            transformOrigin: "bottom center",
-            boxShadow: paperShadow,
-          }}
-        >
-          {/* 顶部微弱排版线条，增强横版纸张辨识度（大尺寸下更明显） */}
-          <span
-            className="block"
-            style={{
-              marginTop: paperHeight * 0.22,
-              marginLeft: paperWidth * 0.14,
-              width: paperWidth * 0.48,
-              height: Math.max(1, paperHeight * 0.07),
-              borderRadius: 999,
-              background: selected
-                ? "rgba(30, 64, 120, 0.28)"
-                : "rgba(100, 116, 139, 0.28)",
-            }}
-          />
-          <span
-            className="block"
-            style={{
-              marginTop: paperHeight * 0.12,
-              marginLeft: paperWidth * 0.14,
-              width: paperWidth * 0.64,
-              height: Math.max(1, paperHeight * 0.06),
-              borderRadius: 999,
-              background: selected
-                ? "rgba(30, 64, 120, 0.2)"
-                : "rgba(148, 163, 184, 0.22)",
-            }}
-          />
-
-          {/* 右上角折角 */}
-          <span
-            aria-hidden="true"
-            className="absolute"
-            style={{
-              right: 0,
-              top: 0,
-              width: fold,
-              height: fold,
-              background: selected
-                ? "linear-gradient(225deg, transparent 48%, rgba(30, 64, 120, 0.28) 50%, rgba(147, 180, 235, 0.78) 100%)"
-                : "linear-gradient(225deg, transparent 48%, rgba(148, 163, 184, 0.35) 50%, rgba(203, 213, 225, 0.85) 100%)",
-              borderBottomLeftRadius: Math.max(1, fold * 0.25),
-            }}
-          />
-        </span>
+        <>
+          {!small && <rect x="11" y="15" width="78" height="26" rx="4" fill="#dceaf5" />}
+          <rect x="7" y={small ? 16 : 19} width="86" height="27" rx="4" fill="white" />
+        </>
       )}
-
-      {/* 文件夹前盖板 */}
-      <span
-        className="absolute"
-        style={{
-          left: 0,
-          top: height * 0.28,
-          width,
-          height: height * 0.72,
-          borderRadius: radius,
-          background: frontFill,
-          boxShadow: frontShadow,
-        }}
+      <rect
+        x="1" y="25" width="98" height="55" rx="9"
+        fill={`url(#${id})`} stroke="#132e4a" strokeOpacity=".16" strokeWidth="1"
       />
-    </span>
+      {!small && (
+        <path d="M2 34Q2 26 10 26H90Q98 26 98 34" fill="none" stroke="white" strokeOpacity=".55" strokeWidth="1.5" />
+      )}
+      </g>
+      {mark && (
+        <path
+          d={marks[mark].path}
+          transform={small ? "translate(50 52) scale(1.12) translate(-50 -52)" : undefined}
+          fill="none"
+          stroke={hidden ? "var(--color-mac-text)" : selected ? "#415a79" : "#10253e"}
+          strokeOpacity={small ? 0.95 : 0.78}
+          strokeWidth={small ? 7 : 5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
   );
 }

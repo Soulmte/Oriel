@@ -1,66 +1,87 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { api } from "../lib/api";
 
-/**
- * Batched "does this folder hold anything" lookup.
- *
- * Every visible folder would otherwise fire its own request; instead the paths
- * are collected for a moment and asked in one batch, and the answers are cached
- * for the session (a folder that gains files is re-listed anyway).
- */
-const cache = new Map<string, boolean>();
-const pending = new Set<string>();
-const listeners = new Set<() => void>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-function notify(): void {
-  for (const listener of listeners) listener();
+interface FolderState {
+  hasContent: boolean;
+  access?: "denied" | "custom";
 }
 
-function schedule(): void {
-  if (timer) return;
+const cache = new Map<string, FolderState>();
+const pending = new Set<string>();
+const subscribers = new Map<string, Set<() => void>>();
+const inFlight = new Set<string>();
+let generation = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function schedule() {
+  if (timer || !pending.size) return;
   timer = setTimeout(() => {
     timer = undefined;
     void flush();
   }, 120);
 }
 
-async function flush(): Promise<void> {
+async function flush() {
   const batch = [...pending].slice(0, 256);
-  for (const path of batch) pending.delete(path);
-  if (pending.size > 0) schedule();
-  if (batch.length === 0) return;
+  for (const path of batch) {
+    pending.delete(path);
+    inFlight.add(path);
+  }
+  schedule();
+  if (!batch.length) return;
+  const request = generation;
   try {
-    const { folders } = await api.folderStates(batch);
-    for (const [path, hasContent] of Object.entries(folders)) {
-      cache.set(path, hasContent);
+    const { folders, access } = await api.folderStates(batch);
+    if (request !== generation) {
+      for (const path of batch) {
+        if (subscribers.has(path) && !inFlight.has(path) && !cache.has(path)) pending.add(path);
+      }
+      schedule();
+      return;
     }
-    notify();
+    for (const path of batch) {
+      if (typeof folders[path] !== "boolean" && !access?.[path]) continue;
+      const hasContent = folders[path] === true;
+      const previous = cache.get(path);
+      if (previous?.hasContent === hasContent && previous.access === access?.[path]) continue;
+      cache.set(path, { hasContent, access: access?.[path] });
+      subscribers.get(path)?.forEach(notify => notify());
+    }
   } catch {
-    // A failed probe leaves the default folder icon; the next view retries.
+    // A failed refresh must not turn known non-empty folders into empty ones.
+  } finally {
+    if (request === generation) batch.forEach(path => inFlight.delete(path));
   }
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+/** Keep visible results until their replacement arrives, even on repeated reloads. */
+export function refreshFolderStates() {
+  generation++;
+  inFlight.clear();
+  for (const path of cache.keys()) {
+    if (!subscribers.has(path)) cache.delete(path);
+  }
+  for (const path of subscribers.keys()) pending.add(path);
+  schedule();
 }
 
-/** Drops the cached answers; a refresh re-probes the visible folders. */
-export function forgetFolderStates(): void {
-  cache.clear();
-}
-
-/** `true` = has content, `false` = empty, `undefined` = still checking. */
-export function useFolderHasContent(
-  path: string,
-  enabled: boolean,
-): boolean | undefined {
-  useEffect(() => {
-    if (!enabled || cache.has(path)) return;
-    pending.add(path);
-    schedule();
+export function useFolderState(path: string, enabled: boolean): FolderState | undefined {
+  const subscribe = useCallback((notify: () => void) => {
+    if (!enabled) return () => {};
+    const listeners = subscribers.get(path) ?? new Set<() => void>();
+    subscribers.set(path, listeners);
+    listeners.add(notify);
+    if (!cache.has(path) && !inFlight.has(path)) {
+      pending.add(path);
+      schedule();
+    }
+    return () => {
+      listeners.delete(notify);
+      if (!listeners.size) {
+        subscribers.delete(path);
+        pending.delete(path);
+      }
+    };
   }, [path, enabled]);
-
-  return useSyncExternalStore(subscribe, () => cache.get(path));
+  return useSyncExternalStore(subscribe, () => enabled ? cache.get(path) : undefined);
 }

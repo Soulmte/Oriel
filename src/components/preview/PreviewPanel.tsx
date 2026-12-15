@@ -7,7 +7,6 @@ import {
   SFChevronLeft,
   SFChevronRight,
   SFEye,
-  SFFolderFill,
   SFXmark,
 } from "sf-symbols-lib/dualtone";
 import { PathRow } from "../chrome/PathRow";
@@ -43,8 +42,8 @@ import { fitPptxStage, PPTX_MAX_BYTES, PPTX_RENDER_WIDTH, type PptxViewer } from
 import { tagsForPath } from "../../lib/tags";
 import { SpreadsheetPreview } from "./SpreadsheetPreview";
 
-/** Entries listed under 内容 / 归档内容. */
-const CHILD_LIMIT = 10;
+import { ContentsPreview } from "./ContentsPreview";
+
 /** Icons shown in the multi-selection collage. */
 const MULTI_ICON_LIMIT = 6;
 /** Rows listed under 选中的项目. */
@@ -186,7 +185,6 @@ export function PreviewPanel() {
   const setPreviewOpen = useExplorer((state) => state.setPreviewOpen);
   const setQuickLookOpen = useExplorer((state) => state.setQuickLookOpen);
   const openEntry = useExplorer((state) => state.openEntry);
-  const navigate = useExplorer((state) => state.navigate);
   const selectOnly = useExplorer((state) => state.selectOnly);
   const shellIcons = useExplorer((state) => state.shellIcons);
   const requestFolderSizes = useExplorer((state) => state.requestFolderSizes);
@@ -208,8 +206,6 @@ export function PreviewPanel() {
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const [info, setInfo] = useState<FileInfoDto | null>(null);
-  const [children, setChildren] = useState<EntryDto[] | null>(null);
-  const [childCount, setChildCount] = useState(0);
   /** 256 px shell icon for the header; the listing only caches 64 px. */
   const [previewIcon, setPreviewIcon] = useState<string | null>(null);
   const [text, setText] = useState<PreviewResponse | null>(null);
@@ -283,6 +279,7 @@ export function PreviewPanel() {
   const skipText =
     !entry ||
     isDirectory ||
+    isDocx ||
     isPptx ||
     isSpreadsheet ||
     BINARY_EXTENSIONS.has(entryExt);
@@ -348,27 +345,6 @@ export function PreviewPanel() {
   useEffect(() => {
     if (open && entryPath && isDirectory) requestFolderSizes([entryPath]);
   }, [open, entryPath, isDirectory, requestFolderSizes]);
-
-  // A folder's first few entries (or an archive's), so the panel shows what is
-  // inside instead of just an icon. A real .zip has to be addressed through its
-  // archive:// virtual root; the raw file path lists the file itself.
-  useEffect(() => {
-    setChildren(null);
-    setChildCount(0);
-    if (!open || !entryPath || !listable) return;
-    let cancelled = false;
-    api
-      .list(archiveFile ? buildArchivePath(entryPath, "") : entryPath, false)
-      .then((response) => {
-        if (cancelled) return;
-        setChildCount(response.entries.length);
-        setChildren(response.entries.slice(0, CHILD_LIMIT));
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [open, entryPath, listable, archiveFile]);
 
   // Reset per-selection view state.
   useEffect(() => {
@@ -449,7 +425,7 @@ export function PreviewPanel() {
       cancelled = true;
       holder.remove();
     };
-  }, [open, entryPath, isDocx]);
+  }, [open, entryPath, isDocx, isMulti]);
 
   /** Shrink the rendered page to the panel width; the document keeps its ratio. */
   const fitDocx = useCallback(() => {
@@ -529,7 +505,7 @@ export function PreviewPanel() {
       pptxViewerRef.current = null;
       holder.remove();
     };
-  }, [open, entryPath, isPptx, pptxTooLarge]);
+  }, [open, entryPath, isPptx, pptxTooLarge, isMulti]);
 
   useEffect(() => {
     if (!pptxReady) return;
@@ -707,15 +683,6 @@ export function PreviewPanel() {
     return parents.size === 1 ? [...parents][0] || null : null;
   })();
 
-  const childAction = (child: EntryDto): (() => void) | null => {
-    if (virtualTree) {
-      // Navigating inside an archive only works for folders; files there are
-      // opened by browsing, not by a virtual path the shell cannot see.
-      return child.kind === "directory" ? () => void navigate(child.path) : null;
-    }
-    return () => void openEntry(child);
-  };
-
   return (
     <aside
       className="relative flex shrink-0 flex-col border-l border-mac-line bg-mac-chrome/50"
@@ -775,7 +742,7 @@ export function PreviewPanel() {
                   ))}
                 </div>
               ) : (
-                <SFFolderFill size={72} className="text-[var(--folder-tint)]" />
+                <FolderIcon size={72} />
               )}
             </div>
             <div className="mt-2 text-center text-[13px] font-medium leading-5 text-mac-text">
@@ -1065,8 +1032,6 @@ export function PreviewPanel() {
                     </pre>
                   )}
                 </div>
-              ) : isDirectory ? (
-                <FolderIcon size={96} />
               ) : (
                 <FileIcon entry={entry} size={96} shellIcon={previewShellIcon} />
               )}
@@ -1120,9 +1085,6 @@ export function PreviewPanel() {
                   value={`${dirSize.files} 个文件 · ${dirSize.dirs} 个文件夹`}
                 />
               )}
-              {archiveFile && childCount > 0 && (
-                <InfoRow label="归档" value={`${childCount} 个项目`} />
-              )}
               {info?.image && (
                 <InfoRow
                   label="尺寸"
@@ -1143,77 +1105,12 @@ export function PreviewPanel() {
               {info?.cloud === "offline" && <InfoRow label="属性" value="离线文件" />}
             </div>
 
-            {listable && children && (
-              children.length > 0 ? (
-                <div className="mt-3">
-                  <div className="flex items-baseline gap-1">
-                    <SectionTitle
-                      label={virtualTree ? "归档内容" : "内容"}
-                      hint={`共 ${childCount} 项`}
-                    />
-                    {virtualTree && (
-                      <button
-                        type="button"
-                        onClick={() => void openEntry(entry)}
-                        className="ml-auto flex items-center gap-0.5 text-[10.5px] text-mac-blue hover:underline"
-                      >
-                        浏览
-                        <SFChevronRight size={8} />
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    {children.map((child) => {
-                      const action = childAction(child);
-                      const content = (
-                        <>
-                          <FileIcon entry={child} size={14} />
-                          <span className="min-w-0 flex-1 truncate">{child.name}</span>
-                          {child.kind === "file" && (
-                            <span className="shrink-0 text-[10.5px] text-mac-muted">
-                              {formatBytes(child.size)}
-                            </span>
-                          )}
-                        </>
-                      );
-                      return action ? (
-                        <button
-                          key={child.path}
-                          type="button"
-                          onClick={action}
-                          title={child.name}
-                          className={ROW_BUTTON}
-                        >
-                          {content}
-                        </button>
-                      ) : (
-                        <div
-                          key={child.path}
-                          title={child.name}
-                          className="flex w-full items-center gap-1.5 px-1 py-0.5 text-[11.5px] text-mac-text"
-                        >
-                          {content}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {childCount > children.length && (
-                    <p className="mt-1 px-1 text-[10.5px] text-mac-muted">
-                      …以及另外 {childCount - children.length} 项
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-3">
-                  <SectionTitle
-                    label={virtualTree ? "归档内容" : "内容"}
-                    hint="空"
-                  />
-                  <p className="px-1 text-[11px] text-mac-muted">
-                    {virtualTree ? "这个归档里没有项目" : "这个文件夹是空的"}
-                  </p>
-                </div>
-              )
+            {listable && (
+              <ContentsPreview
+                key={JSON.stringify([entry.path, entry.mtimeMs, entry.size])}
+                root={archiveFile ? buildArchivePath(entry.path, "") : entry.path}
+                archive={virtualTree}
+              />
             )}
           </div>
         </div>

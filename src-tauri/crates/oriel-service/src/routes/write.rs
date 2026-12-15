@@ -1,13 +1,12 @@
-use axum::extract::Path as AxumPath;
+use super::blocking;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Arc;
 
 use oriel_core::{actions, clipboard, entry, fsops, paths};
 
 use crate::tasks;
-use crate::{ApiResult, AppState, CoreError};
+use crate::{ApiResult, CoreError};
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -121,9 +120,7 @@ fn require_path(value: Option<String>) -> ApiResult<String> {
 pub async fn mkdir(Json(body): Json<MkdirBody>) -> ApiResult<Json<Value>> {
     let parent = require_path(body.path)?;
     let name = body.name.unwrap_or_default();
-    let created = tokio::task::spawn_blocking(move || fsops::create_folder(&parent, &name))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let created = blocking(move || fsops::create_folder(&parent, &name)).await??;
     Ok(Json(json!({ "path": created })))
 }
 
@@ -131,9 +128,7 @@ pub async fn new_file(Json(body): Json<NewFileBody>) -> ApiResult<Json<Value>> {
     let parent = require_path(body.path)?;
     let name = body.name.unwrap_or_default();
     let content = body.content.unwrap_or_default().into_bytes();
-    let created = tokio::task::spawn_blocking(move || fsops::create_file(&parent, &name, &content))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let created = blocking(move || fsops::create_file(&parent, &name, &content)).await??;
     Ok(Json(json!({ "path": created })))
 }
 
@@ -143,18 +138,14 @@ pub async fn new_office_file(Json(body): Json<NewOfficeBody>) -> ApiResult<Json<
     let template = body.template.unwrap_or_else(|| "docx".to_string());
     let bytes = crate::ooxml::build(&template)
         .ok_or_else(|| CoreError::bad_request("INVALID_TEMPLATE", "不支持的模板类型"))?;
-    let created = tokio::task::spawn_blocking(move || fsops::create_file(&parent, &name, &bytes))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let created = blocking(move || fsops::create_file(&parent, &name, &bytes)).await??;
     Ok(Json(json!({ "path": created })))
 }
 
 pub async fn rename(Json(body): Json<RenameBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.path)?;
     let new_name = body.new_name.unwrap_or_default();
-    let renamed = tokio::task::spawn_blocking(move || fsops::rename_entry(&target, &new_name))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let renamed = blocking(move || fsops::rename_entry(&target, &new_name)).await??;
     Ok(Json(json!({ "path": renamed })))
 }
 
@@ -164,9 +155,7 @@ pub async fn batch_rename(Json(body): Json<BatchBody>) -> ApiResult<Json<Value>>
         let path = require_path(item.path)?;
         items.push((path, item.name.unwrap_or_default()));
     }
-    let moves = tokio::task::spawn_blocking(move || fsops::batch_rename(&items))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let moves = blocking(move || fsops::batch_rename(&items)).await??;
     let renamed: Vec<Value> = moves
         .into_iter()
         .map(|(from, to)| json!({ "from": from, "to": to }))
@@ -186,90 +175,68 @@ fn normalize_list(values: Option<Vec<String>>) -> ApiResult<Vec<String>> {
     Ok(out)
 }
 
-fn copy_sources(sources: Vec<String>, target: String) -> Result<Vec<String>, CoreError> {
-    let stat = entry::stat(&target)?;
-    if stat.kind != "directory" {
-        return Err(CoreError::bad_request("NOT_A_DIRECTORY", "目标不是文件夹"));
-    }
-    let mut created = Vec::new();
-    for source in sources {
-        entry::stat(&source)?;
-        let destination = paths::join(&target, &paths::file_name_of(&source));
-        if paths::is_same_path(&source, &destination) {
-            continue;
-        }
-        if paths::is_within(&source, &destination) {
-            return Err(CoreError::bad_request(
-                "INVALID_TARGET",
-                "不能将文件夹复制到其自身内部",
-            ));
-        }
-        if entry::exists(&destination) {
-            return Err(CoreError::new(
-                409,
-                "CONFLICT",
-                format!("“{}” 已存在", paths::file_name_of(&source)),
-            ));
-        }
-        fsops::copy_tree(&source, &destination, &fsops::Free, &mut |_| {})?;
-        created.push(destination);
-    }
-    Ok(created)
+enum Operation {
+    Copy,
+    Move,
 }
 
-fn move_sources(sources: Vec<String>, target: String) -> Result<Vec<String>, CoreError> {
-    let stat = entry::stat(&target)?;
-    if stat.kind != "directory" {
+fn transfer_sources(
+    sources: Vec<String>,
+    target: String,
+    operation: Operation,
+) -> Result<Vec<String>, CoreError> {
+    if entry::stat(&target)?.kind != "directory" {
         return Err(CoreError::bad_request("NOT_A_DIRECTORY", "目标不是文件夹"));
     }
-    let mut moved = Vec::new();
+    let mut paths = Vec::with_capacity(sources.len());
     for source in sources {
         entry::stat(&source)?;
-        let destination = paths::join(&target, &paths::file_name_of(&source));
+        let name = paths::file_name_of(&source);
+        let destination = paths::join(&target, &name);
         if paths::is_same_path(&source, &destination) {
             continue;
         }
         if paths::is_within(&source, &destination) {
+            let action = match operation {
+                Operation::Copy => "复制",
+                Operation::Move => "移动",
+            };
             return Err(CoreError::bad_request(
                 "INVALID_TARGET",
-                "不能将文件夹移动到其自身内部",
+                format!("不能将文件夹{action}到其自身内部"),
             ));
         }
         if entry::exists(&destination) {
-            return Err(CoreError::new(
-                409,
-                "CONFLICT",
-                format!("“{}” 已存在", paths::file_name_of(&source)),
-            ));
+            return Err(CoreError::new(409, "CONFLICT", format!("“{name}” 已存在")));
         }
-        fsops::move_entry(&source, &destination, &fsops::Free, &mut |_| {})?;
-        moved.push(destination);
+        match operation {
+            Operation::Copy => fsops::copy_tree(&source, &destination, &fsops::Free, &mut |_| {})?,
+            Operation::Move => fsops::move_entry(&source, &destination, &fsops::Free, &mut |_| {})?,
+        }
+        paths.push(destination);
     }
-    Ok(moved)
+    Ok(paths)
+}
+
+async fn transfer_now(body: SourcesBody, operation: Operation) -> ApiResult<Json<Value>> {
+    let sources = normalize_list(body.sources)?;
+    let target = require_path(body.target)?;
+    let paths = blocking(move || transfer_sources(sources, target, operation)).await??;
+    Ok(Json(json!({ "paths": paths })))
 }
 
 pub async fn copy(Json(body): Json<SourcesBody>) -> ApiResult<Json<Value>> {
-    let sources = normalize_list(body.sources)?;
-    let target = require_path(body.target)?;
-    let created = tokio::task::spawn_blocking(move || copy_sources(sources, target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
-    Ok(Json(json!({ "paths": created })))
+    transfer_now(body, Operation::Copy).await
 }
 
 pub async fn move_entries(Json(body): Json<SourcesBody>) -> ApiResult<Json<Value>> {
-    let sources = normalize_list(body.sources)?;
-    let target = require_path(body.target)?;
-    let moved = tokio::task::spawn_blocking(move || move_sources(sources, target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
-    Ok(Json(json!({ "paths": moved })))
+    transfer_now(body, Operation::Move).await
 }
 
 pub async fn delete(Json(body): Json<DeleteBody>) -> ApiResult<Json<Value>> {
     let targets = normalize_list(body.paths)?;
     let permanent = body.permanent.unwrap_or(false);
-    let count = tokio::task::spawn_blocking(move || -> Result<u32, CoreError> {
+    let count = blocking(move || -> Result<u32, CoreError> {
         if permanent {
             for target in &targets {
                 fsops::remove_permanent(target)?;
@@ -279,17 +246,14 @@ pub async fn delete(Json(body): Json<DeleteBody>) -> ApiResult<Json<Value>> {
             fsops::delete_to_recycle(&targets)
         }
     })
-    .await
-    .map_err(|error| CoreError::internal(error.to_string()))??;
+    .await??;
     Ok(Json(json!({ "deleted": count, "permanent": permanent })))
 }
 
 pub async fn set_clipboard(Json(body): Json<ClipboardBody>) -> ApiResult<Json<Value>> {
     let targets = normalize_list(body.paths)?;
     let cut = body.cut.unwrap_or(false);
-    let count = tokio::task::spawn_blocking(move || clipboard::write(&targets, cut))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let count = blocking(move || clipboard::write(&targets, cut)).await??;
     Ok(Json(json!({ "ok": true, "count": count })))
 }
 
@@ -304,9 +268,7 @@ pub async fn read_clipboard() -> Json<Value> {
 pub async fn conflicts(Json(body): Json<SourcesBody>) -> ApiResult<Json<Value>> {
     let sources = normalize_list(body.sources)?;
     let target = require_path(body.target)?;
-    let pairs = tokio::task::spawn_blocking(move || tasks::find_conflicts(&sources, &target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let pairs = blocking(move || tasks::find_conflicts(&sources, &target)).await?;
     let conflicts: Vec<Value> = pairs
         .into_iter()
         .map(|(source, destination)| json!({ "source": source, "destination": destination }))
@@ -326,9 +288,7 @@ pub async fn transfer(Json(body): Json<TransferBody>) -> ApiResult<Json<Value>> 
     for source in &sources {
         entry::stat(source)?;
     }
-    let task = tokio::task::spawn_blocking(move || tasks::create_transfer(&kind, sources, target, &policy))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let task = blocking(move || tasks::create_transfer(&kind, sources, target, &policy)).await?;
     Ok(Json(json!(task)))
 }
 
@@ -351,7 +311,9 @@ pub async fn resume_task(axum::extract::Path(id): axum::extract::Path<String>) -
     Json(json!({ "resumed": tasks::resume(&id) }))
 }
 
-pub async fn retry_task(axum::extract::Path(id): axum::extract::Path<String>) -> ApiResult<Json<Value>> {
+pub async fn retry_task(
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult<Json<Value>> {
     match tasks::retry(&id) {
         Some(task) => Ok(Json(json!(task))),
         None => Err(CoreError::not_found("该任务没有可重试的请求").into()),
@@ -367,17 +329,13 @@ pub async fn open(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
     } else {
         require_path(Some(raw))?
     };
-    tokio::task::spawn_blocking(move || fsops::open_with_system(&target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || fsops::open_with_system(&target)).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn reveal(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.path)?;
-    tokio::task::spawn_blocking(move || fsops::reveal_in_system(&target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || fsops::reveal_in_system(&target)).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -387,28 +345,20 @@ pub async fn terminal(Json(body): Json<TerminalBody>) -> ApiResult<Json<Value>> 
         .shell
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| "powershell5".to_string());
-    tokio::task::spawn_blocking(move || fsops::open_terminal(&target, &shell))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || fsops::open_terminal(&target, &shell)).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn create_shortcut(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.path)?;
-    let created = tokio::task::spawn_blocking(move || actions::create_shortcut(&target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let created = blocking(move || actions::create_shortcut(&target)).await??;
     Ok(Json(json!({ "path": created })))
 }
 
 pub async fn set_readonly(Json(body): Json<ReadonlyBody>) -> ApiResult<Json<Value>> {
     let targets = body.paths.unwrap_or_default();
     let readonly = body.readonly.unwrap_or(true);
-    let changed = tokio::task::spawn_blocking(move || {
-        actions::set_readonly(&targets, readonly)
-    })
-    .await
-    .map_err(|error| CoreError::internal(error.to_string()))??;
+    let changed = blocking(move || actions::set_readonly(&targets, readonly)).await??;
     Ok(Json(json!({ "changed": changed })))
 }
 
@@ -416,32 +366,27 @@ pub async fn open_with_apps(
     axum::extract::Query(query): axum::extract::Query<OpenWithQuery>,
 ) -> ApiResult<Json<Value>> {
     let target = require_path(query.path)?;
-    let apps = tokio::task::spawn_blocking(move || actions::open_with_apps(&target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let apps = blocking(move || actions::open_with_apps(&target)).await??;
     Ok(Json(json!(apps)))
 }
 
 pub async fn open_with(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.path)?;
     let handler = body.handler.unwrap_or_default();
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         if handler.trim().is_empty() {
             actions::open_with(&target)
         } else {
             actions::open_with_app(&target, &handler)
         }
     })
-    .await
-    .map_err(|error| CoreError::internal(error.to_string()))??;
+    .await??;
     Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn share(Json(body): Json<OnePathBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.path)?;
-    let verb = tokio::task::spawn_blocking(move || actions::share(&target))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let verb = blocking(move || actions::share(&target)).await??;
     Ok(Json(json!({ "ok": true, "verb": verb })))
 }
 
@@ -452,11 +397,6 @@ pub async fn send_to_items() -> ApiResult<Json<Value>> {
 pub async fn send_to(Json(body): Json<SendToBody>) -> ApiResult<Json<Value>> {
     let target = require_path(body.target)?;
     let selected = body.paths.unwrap_or_default();
-    tokio::task::spawn_blocking(move || actions::send_to(&target, &selected))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || actions::send_to(&target, &selected)).await??;
     Ok(Json(json!({ "ok": true })))
 }
-
-#[allow(dead_code)]
-fn unused(_: Arc<AppState>, _: AxumPath<String>) {}

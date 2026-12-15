@@ -2,6 +2,7 @@ use std::ffi::c_void;
 
 use serde::Serialize;
 use windows::core::PWSTR;
+use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -12,7 +13,6 @@ use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
-use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 
 use crate::error::Result;
 
@@ -102,12 +102,55 @@ fn filetime_ms(time: &FILETIME) -> i64 {
     (ticks / 10_000) as i64 - 11_644_473_600_000
 }
 
-fn wide_name(buffer: &[u16; 260]) -> String {
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        // Only successful snapshot and OpenProcess calls transfer ownership here.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn snapshot() -> impl Iterator<Item = PROCESSENTRY32W> {
+    let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }
+        .ok()
+        .map(OwnedHandle);
+    let mut first = true;
+    std::iter::from_fn(move || {
+        let handle = handle.as_ref()?.0;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            if first {
+                first = false;
+                Process32FirstW(handle, &mut entry)
+            } else {
+                Process32NextW(handle, &mut entry)
+            }
+        }
+        .ok()?;
+        Some(entry)
+    })
+}
+
+fn entry_name(entry: &PROCESSENTRY32W) -> String {
+    let buffer = &entry.szExeFile;
     let length = buffer.iter().position(|value| *value == 0).unwrap_or(0);
     String::from_utf16_lossy(&buffer[..length])
 }
 
-fn open_process(pid: u32, full: bool) -> Option<HANDLE> {
+pub(crate) fn names() -> impl Iterator<Item = (u32, String)> {
+    snapshot().map(|entry| (entry.th32ProcessID, entry_name(&entry)))
+}
+
+pub(crate) fn process_path(pid: u32) -> Option<String> {
+    let handle = open_process(pid, false)?;
+    image_path(handle.0)
+}
+
+fn open_process(pid: u32, full: bool) -> Option<OwnedHandle> {
     if pid == 0 {
         return None;
     }
@@ -118,7 +161,9 @@ fn open_process(pid: u32, full: bool) -> Option<HANDLE> {
     } else {
         PROCESS_QUERY_LIMITED_INFORMATION
     };
-    unsafe { OpenProcess(access, false, pid) }.ok()
+    unsafe { OpenProcess(access, false, pid) }
+        .ok()
+        .map(OwnedHandle)
 }
 
 fn image_path(handle: HANDLE) -> Option<String> {
@@ -179,8 +224,10 @@ fn command_line(handle: HANDLE) -> Option<String> {
         return None;
     }
 
-    let parameters: usize =
-        read_remote(handle, (info.peb_base_address as usize).checked_add(PEB_PROCESS_PARAMETERS)?)?;
+    let parameters: usize = read_remote(
+        handle,
+        (info.peb_base_address as usize).checked_add(PEB_PROCESS_PARAMETERS)?,
+    )?;
     let text: RemoteUnicodeString = read_remote(
         handle,
         parameters.checked_add(PROCESS_PARAMETERS_COMMAND_LINE)?,
@@ -218,7 +265,7 @@ fn command_line(handle: HANDLE) -> Option<String> {
 
 fn details(pid: u32) -> Details {
     let mut out = Details::default();
-    let (handle, full) = match open_process(pid, true) {
+    let (owner, full) = match open_process(pid, true) {
         Some(handle) => (handle, true),
         None => match open_process(pid, false) {
             Some(handle) => (handle, false),
@@ -226,6 +273,7 @@ fn details(pid: u32) -> Details {
         },
     };
 
+    let handle = owner.0;
     out.path = image_path(handle);
 
     if full {
@@ -259,27 +307,7 @@ fn details(pid: u32) -> Details {
         out.cmdline = command_line(handle);
     }
 
-    let _ = unsafe { CloseHandle(handle) };
     out
-}
-
-fn snapshot_name(pid: u32) -> Option<String> {
-    let snapshot: HANDLE = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut name = None;
-    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
-    while ok {
-        if entry.th32ProcessID == pid {
-            name = Some(wide_name(&entry.szExeFile));
-            break;
-        }
-        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
-    }
-    let _ = unsafe { CloseHandle(snapshot) };
-    name.filter(|value| !value.is_empty())
 }
 
 fn executable_name(path: Option<&str>, pid: u32) -> String {
@@ -290,7 +318,10 @@ fn executable_name(path: Option<&str>, pid: u32) -> String {
             }
         }
     }
-    snapshot_name(pid).unwrap_or_default()
+    snapshot()
+        .find(|entry| entry.th32ProcessID == pid)
+        .map(|entry| entry_name(&entry))
+        .unwrap_or_default()
 }
 
 /// Whether the app refuses to end this image.
@@ -313,18 +344,8 @@ pub fn describe(pid: u32) -> (String, Option<String>) {
 /// Every running process, with the numbers a process viewer needs.
 pub fn list(service_pid: u32) -> Vec<ProcessEntry> {
     let mut out = Vec::new();
-    let snapshot: HANDLE = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
-        Ok(handle) => handle,
-        Err(_) => return out,
-    };
-
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..Default::default()
-    };
-    let mut ok = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
-    while ok {
-        let name = wide_name(&entry.szExeFile);
+    for entry in snapshot() {
+        let name = entry_name(&entry);
         let pid = entry.th32ProcessID;
         if pid > 0 && !name.is_empty() {
             let details = details(pid);
@@ -342,9 +363,7 @@ pub fn list(service_pid: u32) -> Vec<ProcessEntry> {
                 oriel: pid == service_pid,
             });
         }
-        ok = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
     }
-    let _ = unsafe { CloseHandle(snapshot) };
 
     out.sort_by(|a, b| {
         b.memory

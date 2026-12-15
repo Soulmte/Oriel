@@ -7,7 +7,8 @@ import { api } from "./api";
  * them better than a page of unreadable grey rules, and this is also what
  * Finder shows for source files.
  */
-const DOCUMENT_TEXT_EXTENSIONS = [
+const WORD_EXTENSIONS = new Set(["doc", "docx", "docm", "dotx", "dotm"]);
+const DOCUMENT_TEXT_EXTENSIONS = new Set([
   "txt",
   "text",
   "md",
@@ -25,7 +26,13 @@ const DOCUMENT_TEXT_EXTENSIONS = [
   "tex",
   "typ",
   "qmd",
-];
+]);
+
+export function thumbnailPreference(ext: string) {
+  if (WORD_EXTENSIONS.has(ext)) return "wordThumbnails";
+  if (DOCUMENT_TEXT_EXTENSIONS.has(ext)) return "textThumbnails";
+  return "showThumbnails";
+}
 
 /**
  * Formats the thumbnail endpoint can answer for: raster images decoded
@@ -47,10 +54,7 @@ export const THUMBNAIL_EXTENSIONS = new Set([
   "heic",
   "epub",
   "pdf",
-  "docx",
-  "docm",
-  "dotx",
-  "doc",
+  ...WORD_EXTENSIONS,
   "xlsx",
   "xlsm",
   "xls",

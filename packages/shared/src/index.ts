@@ -4,7 +4,7 @@
  */
 
 export const APP_NAME = "Oriel";
-export const APP_VERSION = "0.4.3";
+export const APP_VERSION = "0.4.4";
 export const DEFAULT_API_PORT = 8787;
 export const DEFAULT_API_BASE_URL = `http://127.0.0.1:${DEFAULT_API_PORT}`;
 
@@ -195,7 +195,17 @@ export type TaskStatus =
   | "failed"
   | "cancelled";
 
+export interface TransferItemResult {
+  source: string;
+  destination?: string;
+  status: "completed" | "skipped" | "failed" | "cancelled" | "pending" | "review";
+  replaced?: boolean;
+  snapshot?: Pick<EntryDto, "kind" | "size" | "mtimeMs" | "birthtimeMs">;
+}
+
 export interface TaskProgressDto {
+  revision?: number;
+  items?: TransferItemResult[];
   id: string;
   kind: TaskKind;
   status: TaskStatus;

@@ -5,6 +5,7 @@ import {
   SFRectangleStack,
   SFSquareGrid2x2,
 } from "sf-symbols-lib/dualtone";
+import { ThumbnailSettings, ListingSample } from "./SettingsSamples";
 import { useExplorer } from "../../store/explorer";
 import type { ListColumnKey } from "../../store/explorer";
 import {
@@ -30,8 +31,6 @@ export function SettingsBrowsing() {
   const setShowHidden = useExplorer((state) => state.setShowHidden);
   const showExtensions = useExplorer((state) => state.appearance.showExtensions);
   const setAppearance = useExplorer((state) => state.setAppearance);
-  const showThumbnails = useExplorer((state) => state.showThumbnails);
-  const setShowThumbnails = useExplorer((state) => state.setShowThumbnails);
   const foldersFirst = useExplorer((state) => state.foldersFirst);
   const setFoldersFirst = useExplorer((state) => state.setFoldersFirst);
   const listColumns = useExplorer((state) => state.listColumns);
@@ -41,10 +40,13 @@ export function SettingsBrowsing() {
     <>
       <SettingsPageHeader
         title="浏览"
-        detail="列表的显示方式与文件视图默认值"
+        detail="选择文件图标、缩略图和目录的默认显示方式"
       />
 
-      <SettingsSection title="显示">
+      <ThumbnailSettings />
+
+      <SettingsSection title="文件与文件夹">
+        <ListingSample />
         <SettingsRow
           title="显示隐藏文件"
           detail="包括以点开头的文件和 Windows 已知系统项"
@@ -67,15 +69,8 @@ export function SettingsBrowsing() {
           />
         </SettingsRow>
 
-        <SettingsRow
-          title="显示缩略图"
-          detail="关掉后只显示文件类型图标，大目录滚动更顺滑"
-        >
-          <SettingsSwitch
-            label="显示缩略图"
-            selected={showThumbnails}
-            onChange={setShowThumbnails}
-          />
+        <SettingsRow title="文件夹置顶" detail="排序时将文件夹排在文件前面">
+          <SettingsSwitch label="文件夹置顶" selected={foldersFirst} onChange={setFoldersFirst} />
         </SettingsRow>
       </SettingsSection>
 
@@ -122,19 +117,8 @@ export function SettingsBrowsing() {
           </ToggleButtonGroup>
         </SettingsRow>
 
-        <SettingsRow
-          title="文件夹置顶"
-          detail="排序时始终把文件夹排在文件前面"
-        >
-          <SettingsSwitch
-            label="文件夹置顶"
-            selected={foldersFirst}
-            onChange={setFoldersFirst}
-          />
-        </SettingsRow>
-
         <SettingsRow title="列表显示的列" detail="名称列始终显示">
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {LIST_COLUMN_LABELS.map(({ key, label }) => {
               const checked = listColumns.includes(key);
               return (
@@ -152,7 +136,7 @@ export function SettingsBrowsing() {
                           : [...listColumns, key],
                       )
                     }
-                    className="size-3.5 shrink-0 accent-[#0a84ff]"
+                    className="size-3.5 shrink-0 accent-mac-blue"
                   />
                   {label}
                 </label>

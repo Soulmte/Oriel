@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Spinner } from "@heroui/react";
+import "./tool-actions.css";
 import {
   SFAppGrid,
   SFArrowClockwise,
@@ -587,12 +588,9 @@ export function UninstallerPage() {
     }
   };
 
-  const primaryButton =
-    "flex h-8 items-center justify-center gap-1.5 rounded-[7px] bg-mac-blue px-3 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-45";
-  const secondaryButton =
-    "flex h-8 items-center justify-center gap-1.5 rounded-[7px] bg-mac-surface px-3 text-[12px] text-mac-text shadow-[0_0_0_1px_var(--color-mac-line)] transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:hover:bg-white/[0.08]";
-  const dangerButton =
-    "flex h-8 items-center justify-center gap-1.5 rounded-[7px] bg-[#ff453a] px-3 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-45";
+  const primaryButton = "tool-action tool-action-primary h-8";
+  const secondaryButton = "tool-action tool-action-secondary h-8";
+  const dangerButton = "tool-action tool-action-danger h-8";
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-mac-canvas">
@@ -1032,7 +1030,7 @@ export function UninstallerPage() {
                   </div>
 
                   {confirming ? (
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="permanent-delete-actions flex flex-wrap items-center gap-2">
                       <span className="text-[11px] text-[#ff453a]">
                         确认永久删除？此操作不可撤销
                       </span>

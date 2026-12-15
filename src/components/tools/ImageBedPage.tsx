@@ -25,10 +25,10 @@ import {
 import type { ImageBedRecord } from "../../lib/imageBed";
 import { useExplorer } from "../../store/explorer";
 
-const BUTTON_BASE =
-  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-[6px] px-3 text-[12.5px] font-medium outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-mac-blue/60 disabled:pointer-events-none disabled:opacity-50";
-const BUTTON_SECONDARY = `${BUTTON_BASE} border border-black/[0.12] bg-[#f7f7f9] text-mac-text/90 shadow-[0_0.5px_1.5px_rgba(0,0,0,0.06)] hover:bg-[#f0f0f3] active:bg-[#e6e6ea] dark:border-white/[0.12] dark:bg-white/[0.09] dark:hover:bg-white/[0.15] dark:active:bg-white/[0.06]`;
-const BUTTON_PRIMARY = `${BUTTON_BASE} border border-transparent bg-mac-blue text-white shadow-[0_1px_2px_rgba(0,0,0,0.14)] hover:bg-mac-blue/90 active:bg-mac-blue/80`;
+import "./tool-actions.css";
+
+const BUTTON_SECONDARY = "tool-action tool-action-secondary";
+const BUTTON_PRIMARY = "tool-action tool-action-primary";
 
 type UploadState = "staged" | "uploading" | "done" | "error";
 

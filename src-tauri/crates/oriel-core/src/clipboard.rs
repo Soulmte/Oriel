@@ -8,9 +8,7 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, RegisterClipboardFormatW,
     SetClipboardData,
 };
-use windows::Win32::System::Memory::{
-    GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
-};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
 
 use crate::error::{CoreError, Result};
@@ -64,7 +62,10 @@ fn allocate(bytes: &[u8]) -> Result<HGLOBAL> {
 /// selection is a move.
 pub fn write(paths: &[String], cut: bool) -> Result<usize> {
     if paths.is_empty() {
-        return Err(CoreError::bad_request("CLIPBOARD_EMPTY", "没有可复制的项目"));
+        return Err(CoreError::bad_request(
+            "CLIPBOARD_EMPTY",
+            "没有可复制的项目",
+        ));
     }
 
     let mut payload: Vec<u8> = Vec::new();
@@ -106,7 +107,8 @@ pub fn write(paths: &[String], cut: bool) -> Result<usize> {
 
         let effect = if cut { 2i32 } else { 1i32 };
         let effect_handle = allocate(&effect.to_le_bytes())?;
-        if unsafe { SetClipboardData(drop_effect_format(), Some(HANDLE(effect_handle.0))) }.is_err() {
+        if unsafe { SetClipboardData(drop_effect_format(), Some(HANDLE(effect_handle.0))) }.is_err()
+        {
             let _ = unsafe { GlobalFree(Some(effect_handle)) };
         }
 

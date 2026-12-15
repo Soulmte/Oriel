@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Check } from "lucide-react";
 import { clsx } from "clsx";
 import { useExplorer } from "../../store/explorer";
 import type { ListColumnKey } from "../../store/explorer";
+import { listMetrics } from "../../lib/appearance";
 import { groupEntries } from "../../lib/grouping";
 import { useInView } from "../../hooks/useInView";
 import { useVirtualRows } from "../../hooks/useVirtualRows";
@@ -177,7 +178,7 @@ function FolderSizeCell({ path }: { path: string }) {
   }, [inView, path, request, archive]);
 
   return (
-    <div ref={ref} className="px-1 text-right tabular-nums text-mac-muted">
+    <div ref={ref} className="truncate px-1 text-right tabular-nums text-mac-muted">
       {archive
         ? "—"
         : size
@@ -236,6 +237,7 @@ function ListRow({
   });
   const nativeDrag = useNativeDrag(() => dragPathsFor(entry));
   const active = drop.active || nativeDrop;
+  const { iconSize, fontSize, lineHeight } = listMetrics(rowHeight);
 
   return (
     <div
@@ -244,7 +246,7 @@ function ListRow({
       data-selected={isSelected}
       data-drop-path={entry.kind === "directory" ? entry.path : undefined}
       draggable={!tauri && !renaming}
-      style={{ height: rowHeight, gridTemplateColumns: template }}
+      style={{ height: rowHeight, gridTemplateColumns: template, fontSize, lineHeight: `${lineHeight}px` }}
       onClick={(event) => {
         if (renaming) return;
         applyEntryClick(event, entry.path);
@@ -270,7 +272,7 @@ function ListRow({
       {...nativeDrag}
       {...(tauri ? {} : drop.dropProps)}
       className={clsx(
-        "grid cursor-default touch-manipulation items-center px-4 text-[12.5px]",
+        "file-list-row grid cursor-default touch-manipulation items-center px-4",
         active
           ? ENTRY_ACTIVE
           : isSelected
@@ -303,22 +305,19 @@ function ListRow({
             <Check className="size-2.5" strokeWidth={3.5} />
           </button>
         )}
-        <EntryIcon entry={entry} size={18} />
+        <EntryIcon entry={entry} size={iconSize} />
         {renaming ? (
           <InlineRenameInput
             path={entry.path}
             name={entry.name}
-            className="min-w-0 flex-1 rounded-[4px] border border-mac-blue bg-white px-1 py-[1px] text-[12.5px] text-black outline-none"
+            className="min-w-0 flex-1 rounded-[4px] border border-mac-blue bg-white px-1 py-[1px] text-black outline-none"
           />
         ) : (
           <FileName
             entry={entry}
             showExtensions={showExtensions}
-            multiline={rowHeight >= 28}
-            className={clsx(
-              "min-w-0 flex-1",
-              rowHeight >= 28 && "leading-[14px]",
-            )}
+            multiline={rowHeight >= lineHeight * 2 + 2}
+            className="min-w-0 flex-1"
           />
         )}
       </div>
@@ -348,7 +347,7 @@ function ListRow({
         (entry.kind === "directory" ? (
           <FolderSizeCell path={entry.path} />
         ) : (
-          <div className="px-1 text-right tabular-nums text-mac-muted">
+          <div className="truncate px-1 text-right tabular-nums text-mac-muted">
             {formatBytes(entry.size)}
           </div>
         ))}
@@ -573,7 +572,7 @@ export function FileList({
     else if (top + ROW_HEIGHT > viewBottom) {
       node.scrollTop = top - node.clientHeight + ROW_HEIGHT * 2;
     }
-  }, [rowModel, ref, selected]);
+  }, [rowModel, ref, selected, ROW_HEIGHT]);
 
   useEffect(scrollToSelection, [scrollToSelection]);
 
@@ -588,7 +587,7 @@ export function FileList({
   for (let row = first; row < last; row += 1) rendered.push(row);
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div data-resize-view="list" className="flex h-full min-h-0 flex-col">
       <div
         style={{ gridTemplateColumns: columns.template }}
         className={clsx(

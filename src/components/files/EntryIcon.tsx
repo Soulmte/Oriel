@@ -4,7 +4,7 @@ import { ArrowUpRight, Cloud, CloudOff, Lock } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useExplorer } from "../../store/explorer";
 import { FileIcon } from "../../lib/fileIcons";
-import { thumbnailFor } from "../../lib/thumbnails";
+import { thumbnailFor, thumbnailPreference } from "../../lib/thumbnails";
 import { isArchivePath } from "../../lib/archivePath";
 
 function StatusBadge({
@@ -60,10 +60,14 @@ export function EntryIcon({
   const shellIcon = useExplorer((state) =>
     entry.kind === "file" ? state.shellIcons[entry.path] : undefined,
   );
-  const showThumbnails = useExplorer((state) => state.showThumbnails);
-  const thumbnailUrl = showThumbnails
-    ? thumbnailFor(entry, size * 2)
-    : undefined;
+  const preference = thumbnailPreference(entry.ext);
+  const showThumbnails = useExplorer(state => state.showThumbnails && state[preference]);
+  const scale = useExplorer(state => state.appearance.scale);
+  const density = (typeof window === "undefined" ? 1 : window.devicePixelRatio || 1) * Number(scale) / 100;
+  // Match the service's cache buckets; leave headroom for high-DPI displays.
+  const pixels = size * Math.max(2, density * 1.5);
+  const resolution = pixels <= 64 ? 64 : pixels <= 128 ? 128 : pixels <= 256 ? 256 : 512;
+  const thumbnailUrl = showThumbnails ? thumbnailFor(entry, resolution) : undefined;
 
   // Archive contents are reported read-only for write protection; that is an
   // implementation detail, not a lock the user should see on every file.
@@ -76,12 +80,7 @@ export function EntryIcon({
       className={clsx("relative inline-grid shrink-0 place-items-center", className)}
       style={{ width: size, height: size }}
     >
-      <span
-        className={clsx(
-          "grid place-items-center",
-          entry.hidden && "opacity-[0.55]",
-        )}
-      >
+      <span className="grid place-items-center">
         <FileIcon
           entry={entry}
           size={size}
@@ -90,7 +89,7 @@ export function EntryIcon({
         />
       </span>
 
-      {entry.isLink && (
+      {entry.kind === "file" && entry.isLink && (
         <StatusBadge
           icon={ArrowUpRight}
           label="链接"
@@ -99,7 +98,7 @@ export function EntryIcon({
           className="-bottom-0.5 -left-0.5 text-mac-blue"
         />
       )}
-      {entry.readonly && !archive && (
+      {entry.kind === "file" && entry.readonly && !archive && (
         <StatusBadge
           icon={Lock}
           label="只读"
@@ -108,7 +107,7 @@ export function EntryIcon({
           className="-bottom-0.5 -right-0.5 text-mac-muted"
         />
       )}
-      {entry.cloud && (
+      {entry.kind === "file" && entry.cloud && (
         <StatusBadge
           icon={entry.cloud === "offline" ? CloudOff : Cloud}
           label={entry.cloud === "offline" ? "离线文件" : "云端文件（按需下载）"}

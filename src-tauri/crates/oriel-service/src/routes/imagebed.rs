@@ -89,8 +89,7 @@ fn safe_filename(value: &str, mime: &str) -> String {
     let mut name: String = raw
         .chars()
         .map(|ch| {
-            if matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
-                || ch.is_control()
+            if matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control()
             {
                 '_'
             } else {
@@ -131,7 +130,11 @@ fn provider_message(body: &str) -> String {
             }
         }
     }
-    body.chars().take(300).collect::<String>().trim().to_string()
+    body.chars()
+        .take(300)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn request_error(provider: &str, error: ureq::Error) -> CoreError {
@@ -197,11 +200,7 @@ fn upload_sync(body: UploadBody) -> Result<Uploaded, CoreError> {
     if token.is_empty() || owner.is_empty() || repo.is_empty() {
         return Err(bad("请先填写 Token、用户名和仓库名"));
     }
-    let branch = body
-        .branch
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let branch = body.branch.unwrap_or_default().trim().to_string();
     let branch = if branch.is_empty() {
         if provider == "github" {
             "main".to_string()

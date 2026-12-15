@@ -16,6 +16,7 @@ import {
   SFXmark,
 } from "sf-symbols-lib/dualtone";
 import { useExplorer } from "../../store/explorer";
+import "./appearance.css";
 import { SettingsAppearance } from "./SettingsAppearance";
 import { SettingsBrowsing } from "./SettingsBrowsing";
 import { SettingsSidebar } from "./SettingsSidebar";
@@ -60,10 +61,10 @@ const SECTIONS: Array<{
 ];
 
 const SECTION_KEYWORDS: Record<SectionId, string> = {
-  appearance: "主题 深色 浅色 强调色 字体 字号 缩放 毛玻璃 动效 外观",
-  browsing: "隐藏文件 扩展名 缩略图 默认视图 图标 列表 分栏 画廊 文件夹置顶 列表列",
+  appearance: "主题 深色 浅色 强调色 渐变 颜色 纯色 字体 字号 系统默认 衬线 等宽 本机字体 缩放 毛玻璃 动效 外观 视图大小 网格图标大小 列表大小 列表密度 行高 画廊卡片大小 分栏宽度",
+  browsing: "隐藏文件 扩展名 缩略图 文本 Word 文档 默认图标 默认视图 图标 列表 分栏 画廊 文件夹置顶 列表列",
   sidebar: "常用位置 我的收藏 收藏 分区 显示 隐藏 侧边栏 磁盘 工具 标签",
-  operations: "单击打开 选择 状态栏 启动位置 恢复标签页 外部打开 新窗口 操作",
+  operations: "单击打开 选择 复选框 多选 状态栏 启动位置 恢复标签页 外部打开 新窗口 操作",
   search: "搜索 索引 磁盘 建立 重建 名称 索引范围",
   tags: "标签 颜色 名称 导入 导出 清除",
   shortcuts: "快捷键 键盘 按键 组合键 冲突 恢复默认 Ctrl",
@@ -114,7 +115,7 @@ export function SettingsPage() {
     <div className="flex min-h-0 flex-1 bg-mac-canvas">
       <nav
         aria-label="设置分类"
-        className="flex w-[200px] shrink-0 flex-col gap-0.5 border-r border-mac-line bg-mac-chrome/40 px-2.5 py-3"
+        className="settings-nav flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-mac-line bg-mac-chrome/40 px-2.5 py-3"
       >
         <button
           type="button"
@@ -173,7 +174,7 @@ export function SettingsPage() {
               "flex h-[32px] items-center gap-2.5 rounded-[7px] px-2 text-left text-[13px] transition-colors",
               "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
               section === id
-                ? "bg-black/[0.085] font-medium text-mac-text dark:bg-white/[0.13]"
+                ? "accent-wash font-medium text-mac-text"
                 : "text-mac-text hover:bg-black/[0.045] dark:hover:bg-white/[0.06]",
             )}
           >
@@ -188,7 +189,7 @@ export function SettingsPage() {
         )}
       </nav>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div key={section} className="settings-content min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[780px] px-8 pb-16 pt-6">
           {section === "appearance" && <SettingsAppearance />}
           {section === "browsing" && <SettingsBrowsing />}

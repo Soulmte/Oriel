@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -76,13 +76,6 @@ pub fn manager() -> &'static IndexManager {
     &MANAGER
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 fn db_path() -> PathBuf {
     if let Ok(path) = std::env::var("ORIEL_INDEX_PATH") {
         let text = path.trim();
@@ -108,10 +101,26 @@ fn open_db(path: &Path) -> rusqlite::Result<Connection> {
     Ok(connection)
 }
 
-fn init_schema(connection: &Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS volumes (
+fn init_schema(connection: &mut Connection) -> rusqlite::Result<()> {
+    let tx = connection.transaction()?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    )?;
+    let version: Option<String> = tx
+        .query_row("SELECT value FROM meta WHERE key='schema'", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let rebuild = version.as_deref() != Some(SCHEMA_VERSION);
+    if rebuild {
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS entries_fts;
+             DROP TABLE IF EXISTS entries;
+             DROP TABLE IF EXISTS volumes;",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS volumes (
             volume TEXT PRIMARY KEY,
             root TEXT NOT NULL,
             state TEXT NOT NULL,
@@ -137,53 +146,18 @@ fn init_schema(connection: &Connection) -> rusqlite::Result<()> {
             name, tokenize='trigram'
          );",
     )?;
-
-    let version: Option<String> = connection
-        .query_row("SELECT value FROM meta WHERE key='schema'", [], |row| {
-            row.get(0)
-        })
-        .optional()?;
-    if version.as_deref() != Some(SCHEMA_VERSION) {
-        connection.execute_batch(
-            "DROP TABLE IF EXISTS entries_fts;
-             DROP TABLE IF EXISTS entries;
-             DROP TABLE IF EXISTS volumes;
-             CREATE TABLE volumes (
-                volume TEXT PRIMARY KEY,
-                root TEXT NOT NULL,
-                state TEXT NOT NULL,
-                scanned INTEGER NOT NULL DEFAULT 0,
-                indexed INTEGER NOT NULL DEFAULT 0,
-                updated_ms INTEGER NOT NULL DEFAULT 0,
-                error TEXT
-             );
-             CREATE TABLE entries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                volume TEXT NOT NULL,
-                path TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                name TEXT NOT NULL,
-                ext TEXT NOT NULL,
-                kind INTEGER NOT NULL,
-                size INTEGER NOT NULL,
-                mtime_ms INTEGER NOT NULL,
-                readonly INTEGER NOT NULL DEFAULT 0,
-                is_link INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE INDEX entries_volume ON entries(volume);
-             CREATE VIRTUAL TABLE entries_fts USING fts5(
-                name, tokenize='trigram'
-             );
-             INSERT OR REPLACE INTO meta(key, value) VALUES('schema', '3');",
+    if rebuild {
+        tx.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?1)",
+            [SCHEMA_VERSION],
         )?;
     }
-    Ok(())
+    tx.commit()
 }
 
 /// Normalized lookup key: forward slashes, lower case, no trailing separator.
 pub fn path_key(path: &str) -> String {
-    path.replace('\\', "/")
-        .trim_end_matches('/')
-        .to_lowercase()
+    path.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
 fn volume_root(root: &str) -> Option<String> {
@@ -219,43 +193,53 @@ fn parent_dir(path: &str) -> Option<String> {
     Some(trimmed[..index].to_string())
 }
 
-fn batch_insert(
-    connection: &mut Connection,
-    rows: &[(String, String, String, bool, u64, i64, bool, bool)],
-) -> rusqlite::Result<()> {
+struct IndexRow {
+    volume: String,
+    path: String,
+    name: String,
+    ext: String,
+    is_dir: bool,
+    size: u64,
+    mtime_ms: i64,
+    readonly: bool,
+}
+
+// Both the scanner and watcher exclude links. Preserve row IDs on updates.
+fn write_rows(connection: &mut Connection, rows: &[IndexRow]) -> rusqlite::Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    let transaction = connection.transaction()?;
+    let tx = connection.transaction()?;
     {
-        let mut insert_entry = transaction.prepare_cached(
-            "INSERT INTO entries
-                (volume, path, name, ext, kind, size, mtime_ms, readonly, is_link)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        let mut entry = tx.prepare_cached(
+            "INSERT INTO entries (volume, path, name, ext, kind, size, mtime_ms, readonly, is_link)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
+             ON CONFLICT(path) DO UPDATE SET
+                volume=excluded.volume, path=excluded.path, name=excluded.name,
+                ext=excluded.ext, kind=excluded.kind, size=excluded.size,
+                mtime_ms=excluded.mtime_ms, readonly=excluded.readonly, is_link=0
+             RETURNING id",
         )?;
-        let mut insert_fts = transaction
-            .prepare_cached("INSERT INTO entries_fts(rowid, name) VALUES (?1, ?2)")?;
-        for (volume, path, name, is_dir, size, mtime_ms, readonly, is_link) in rows {
-            insert_entry.execute(params![
-                volume,
-                path,
-                name,
-                if *is_dir {
-                    String::new()
-                } else {
-                    extension_of(name)
-                },
-                if *is_dir { 1 } else { 0 },
-                size,
-                mtime_ms,
-                readonly,
-                is_link
-            ])?;
-            let id = transaction.last_insert_rowid();
-            insert_fts.execute(params![id, name])?;
+        let mut fts =
+            tx.prepare_cached("INSERT OR REPLACE INTO entries_fts(rowid, name) VALUES (?1, ?2)")?;
+        for row in rows {
+            let id: i64 = entry.query_row(
+                params![
+                    row.volume,
+                    row.path,
+                    row.name,
+                    row.ext,
+                    row.is_dir,
+                    row.size,
+                    row.mtime_ms,
+                    row.readonly
+                ],
+                |result| result.get(0),
+            )?;
+            fts.execute(params![id, row.name])?;
         }
     }
-    transaction.commit()
+    tx.commit()
 }
 
 struct BuildStats {
@@ -263,8 +247,8 @@ struct BuildStats {
     indexed: u64,
 }
 
-fn build_volume(db: &Path, root: &str) -> Result<(), String> {
-    let mut connection = open_db(db).map_err(|error| error.to_string())?;
+fn build_volume(manager: &IndexManager, root: &str) -> Result<(), String> {
+    let mut connection = open_db(&manager.db_path).map_err(|error| error.to_string())?;
     let key = volume_key(root).ok_or_else(|| "不是本地磁盘".to_string())?;
 
     // Drop the previous contents; FTS rows are keyed by entries.id.
@@ -300,8 +284,7 @@ fn build_volume(db: &Path, root: &str) -> Result<(), String> {
         scanned: 0,
         indexed: 0,
     };
-    let mut pending: Vec<(String, String, String, bool, u64, i64, bool, bool)> =
-        Vec::with_capacity(BATCH_ROWS);
+    let mut pending = Vec::with_capacity(BATCH_ROWS);
 
     while let Some(directory) = stack.pop() {
         let entries = match entry::enumerate(&directory) {
@@ -309,49 +292,49 @@ fn build_volume(db: &Path, root: &str) -> Result<(), String> {
             Err(_) => continue,
         };
         for raw in entries {
+            stats.scanned += 1;
+            if raw.is_hidden() || raw.is_link() {
+                continue;
+            }
             let path = join(&directory, &raw.name);
-            if raw.is_dir() && !raw.is_link() && !raw.is_hidden() {
-                if !SKIP_NAMES
+            let is_dir = raw.is_dir();
+            if is_dir
+                && !SKIP_NAMES
                     .iter()
                     .any(|skip| raw.name.eq_ignore_ascii_case(skip))
-                {
-                    stack.push(path.clone());
-                }
+            {
+                stack.push(path.clone());
             }
-            if raw.is_hidden() || raw.is_link() {
-                stats.scanned += 1;
-                continue;
-            }
-            let Some(child_volume) = volume_key(&path) else {
-                stats.scanned += 1;
+            let Some(volume) = volume_key(&path) else {
                 continue;
             };
-            pending.push((
-                child_volume,
-                path.clone(),
-                raw.name.clone(),
-                raw.is_dir(),
-                raw.size,
-                raw.mtime_ms,
-                raw.attributes & 0x1 != 0,
-                raw.is_link(),
-            ));
-            stats.scanned += 1;
+            pending.push(IndexRow {
+                volume,
+                path,
+                ext: if is_dir {
+                    String::new()
+                } else {
+                    extension_of(&raw.name)
+                },
+                name: raw.name,
+                is_dir,
+                size: raw.size,
+                mtime_ms: raw.mtime_ms,
+                readonly: raw.attributes & 0x1 != 0,
+            });
             stats.indexed += 1;
             if pending.len() >= BATCH_ROWS {
-                batch_insert(&mut connection, &pending).map_err(|error| error.to_string())?;
+                write_rows(&mut connection, &pending).map_err(|error| error.to_string())?;
                 pending.clear();
-                if let Some(manager) = LazyLock::<IndexManager>::get(&MANAGER) {
-                    manager.update_progress(&key, stats.scanned, stats.indexed);
-                }
+                manager.update_progress(&key, stats.scanned, stats.indexed);
             }
         }
     }
     if !pending.is_empty() {
-        batch_insert(&mut connection, &pending).map_err(|error| error.to_string())?;
+        write_rows(&mut connection, &pending).map_err(|error| error.to_string())?;
     }
 
-    let now = now_ms();
+    let now = crate::now_millis();
     connection
         .execute(
             "UPDATE volumes SET state='ready', scanned=?1, indexed=?2,
@@ -373,8 +356,8 @@ impl IndexManager {
         std::thread::spawn(move || process_events(db, receiver));
 
         let mut statuses = HashMap::new();
-        if let Ok(connection) = open_db(&path) {
-            if init_schema(&connection).is_ok() {
+        if let Ok(mut connection) = open_db(&path) {
+            if init_schema(&mut connection).is_ok() {
                 if let Ok(mut statement) = connection.prepare(
                     "SELECT volume, root, state, scanned, indexed, updated_ms, error FROM volumes",
                 ) {
@@ -504,13 +487,8 @@ impl IndexManager {
                 EventKind::Remove(_) => {
                     let _ = sender.send(IndexEvent::Remove(paths));
                 }
-                EventKind::Modify(notify::event::ModifyKind::Name(_))
-                    if paths.len() >= 2 =>
-                {
-                    let _ = sender.send(IndexEvent::Rename(
-                        paths[0].clone(),
-                        paths[1].clone(),
-                    ));
+                EventKind::Modify(notify::event::ModifyKind::Name(_)) if paths.len() >= 2 => {
+                    let _ = sender.send(IndexEvent::Rename(paths[0].clone(), paths[1].clone()));
                 }
                 EventKind::Access(_) => {}
                 _ => {
@@ -572,18 +550,17 @@ impl IndexManager {
             );
         }
 
-        let db = self.db_path.clone();
-        let build_root = volume_root.clone();
+        let build_root = volume_root;
         let manager: &'static IndexManager = self;
         std::thread::spawn(move || {
-            let result = build_volume(&db, &build_root);
+            let result = build_volume(manager, &build_root);
             if let Ok(mut state) = manager.state.lock() {
                 state.building.remove(&key);
                 match &result {
                     Ok(()) => {
                         if let Some(status) = state.statuses.get_mut(&key) {
                             status.state = "ready".to_string();
-                            status.updated_ms = now_ms();
+                            status.updated_ms = crate::now_millis();
                             status.error = None;
                         }
                     }
@@ -701,8 +678,7 @@ impl IndexManager {
             }
         }
 
-        let truncated = candidates as i64 >= candidate_limit
-            || names.len() > limit;
+        let truncated = candidates as i64 >= candidate_limit || names.len() > limit;
         names.truncate(limit);
         Some(IndexQueryResult {
             entries: names,
@@ -746,60 +722,19 @@ fn upsert_path(connection: &mut Connection, path: &str) -> rusqlite::Result<()> 
     let Some(volume) = volume_key(path) else {
         return Ok(());
     };
-    let existing: Option<i64> = connection
-        .query_row(
-            "SELECT id FROM entries WHERE path = ?1 COLLATE NOCASE",
-            params![path],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let is_dir = stat.kind == "directory";
-    if let Some(id) = existing {
-        connection.execute(
-            "UPDATE entries SET path=?1, name=?2, ext=?3,
-                kind=?4, size=?5, mtime_ms=?6, readonly=?7, is_link=?8
-             WHERE id=?9",
-            params![
-                path,
-                stat.name,
-                stat.ext,
-                if is_dir { 1 } else { 0 },
-                stat.size,
-                stat.mtime_ms,
-                stat.readonly,
-                stat.is_link,
-                id
-            ],
-        )?;
-        connection.execute("DELETE FROM entries_fts WHERE rowid=?1", params![id])?;
-        connection.execute(
-            "INSERT INTO entries_fts(rowid, name) VALUES (?1, ?2)",
-            params![id, stat.name],
-        )?;
-    } else {
-        connection.execute(
-            "INSERT INTO entries
-                (volume, path, name, ext, kind, size, mtime_ms, readonly, is_link)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                volume,
-                path,
-                stat.name,
-                stat.ext,
-                if is_dir { 1 } else { 0 },
-                stat.size,
-                stat.mtime_ms,
-                stat.readonly,
-                stat.is_link
-            ],
-        )?;
-        let id = connection.last_insert_rowid();
-        connection.execute(
-            "INSERT INTO entries_fts(rowid, name) VALUES (?1, ?2)",
-            params![id, stat.name],
-        )?;
-    }
-    Ok(())
+    write_rows(
+        connection,
+        &[IndexRow {
+            volume,
+            path: path.to_owned(),
+            name: stat.name,
+            ext: stat.ext,
+            is_dir: stat.kind == "directory",
+            size: stat.size,
+            mtime_ms: stat.mtime_ms,
+            readonly: stat.readonly,
+        }],
+    )
 }
 
 fn reindex_tree(connection: &mut Connection, root: &str) -> rusqlite::Result<()> {
@@ -853,10 +788,7 @@ fn apply_events(db: &Path, events: Vec<IndexEvent>) -> Result<(), String> {
 }
 
 fn process_events(db: PathBuf, receiver: mpsc::Receiver<IndexEvent>) {
-    loop {
-        let Ok(first) = receiver.recv() else {
-            break;
-        };
+    while let Ok(first) = receiver.recv() {
         let mut batch = vec![first];
         // Coalesce bursts: copies and deletes otherwise produce hundreds of
         // separate transactions.
@@ -876,13 +808,19 @@ mod tests {
 
     #[test]
     fn path_keys_are_stable() {
-        assert_eq!(path_key("C:\\Users\\Test\\File.TXT"), "c:/users/test/file.txt");
+        assert_eq!(
+            path_key("C:\\Users\\Test\\File.TXT"),
+            "c:/users/test/file.txt"
+        );
         assert_eq!(path_key("C:\\"), "c:");
     }
 
     #[test]
     fn parent_and_volume_helpers() {
-        assert_eq!(parent_dir("C:\\Users\\File.txt").as_deref(), Some("C:\\Users"));
+        assert_eq!(
+            parent_dir("C:\\Users\\File.txt").as_deref(),
+            Some("C:\\Users")
+        );
         assert_eq!(parent_dir("C:\\File.txt").as_deref(), Some("C:\\"));
         assert_eq!(volume_key("C:\\Users").as_deref(), Some("c:"));
         assert_eq!(volume_root("C:\\Users").as_deref(), Some("C:\\"));

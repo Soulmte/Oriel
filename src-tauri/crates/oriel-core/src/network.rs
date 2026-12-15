@@ -4,6 +4,7 @@
 //! handled by Windows (and can be persisted in the Credential Manager by the
 //! user's own choice) instead of being stored by Oriel.
 
+use crate::wide;
 use std::ffi::c_void;
 
 use serde::Serialize;
@@ -14,8 +15,8 @@ use windows::Win32::Foundation::{
 use windows::Win32::NetworkManagement::WNet::{
     WNetAddConnection2W, WNetCancelConnection2W, WNetCloseEnum, WNetEnumResourceW,
     WNetGetConnectionW, WNetOpenEnumW, CONNECT_TEMPORARY, CONNECT_UPDATE_PROFILE, NETRESOURCEW,
-    NET_CONNECT_FLAGS, NET_RESOURCE_SCOPE, RESOURCEUSAGE_CONTAINER, RESOURCEUSAGE_NONE,
-    RESOURCE_CONNECTED, RESOURCE_GLOBALNET, RESOURCETYPE_DISK,
+    NET_CONNECT_FLAGS, NET_RESOURCE_SCOPE, RESOURCETYPE_DISK, RESOURCEUSAGE_CONTAINER,
+    RESOURCEUSAGE_NONE, RESOURCE_CONNECTED, RESOURCE_GLOBALNET,
 };
 
 use crate::error::{CoreError, Result};
@@ -57,10 +58,6 @@ const MAX_NODES: usize = 400;
 const MAX_DEPTH: usize = 3;
 /// NETRESOURCEW is 8-byte aligned; a `u64` buffer guarantees that.
 const BUFFER_WORDS: usize = 2048;
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 /// Reads a NUL-terminated string owned by Windows.
 unsafe fn pwstr_text(value: PWSTR) -> String {
@@ -138,10 +135,7 @@ fn for_each_resource<F: FnMut(&[NETRESOURCEW])>(handle: &EnumHandle, mut callbac
             break;
         }
         let items = unsafe {
-            std::slice::from_raw_parts(
-                buffer.as_ptr() as *const NETRESOURCEW,
-                count as usize,
-            )
+            std::slice::from_raw_parts(buffer.as_ptr() as *const NETRESOURCEW, count as usize)
         };
         callback(items);
         // ERROR_SUCCESS only means this buffer fit; more entries may follow.
@@ -196,10 +190,7 @@ fn normalize_local(value: &str) -> Result<String> {
         (Some(letter), None) if letter.is_ascii_alphabetic() => {
             Ok(format!("{}:", letter.to_ascii_uppercase()))
         }
-        _ => Err(CoreError::bad_request(
-            "INVALID_DRIVE",
-            "驱动器号应形如 Z:",
-        )),
+        _ => Err(CoreError::bad_request("INVALID_DRIVE", "驱动器号应形如 Z:")),
     }
 }
 
@@ -293,9 +284,8 @@ pub fn connect(
 pub fn disconnect(local: &str, force: bool) -> Result<()> {
     let local = normalize_local(local)?;
     let local_wide = wide(&local);
-    let result = unsafe {
-        WNetCancelConnection2W(PCWSTR(local_wide.as_ptr()), NET_CONNECT_FLAGS(0), force)
-    };
+    let result =
+        unsafe { WNetCancelConnection2W(PCWSTR(local_wide.as_ptr()), NET_CONNECT_FLAGS(0), force) };
     // 2250: the connection does not exist. Disconnecting twice is not an error.
     if result == ERROR_SUCCESS || result.0 == 2250 {
         crate::drives::invalidate();
@@ -314,11 +304,7 @@ pub fn browse() -> NetworkTree {
     }
 }
 
-fn walk(
-    parent: Option<&NETRESOURCEW>,
-    depth: usize,
-    budget: &mut usize,
-) -> Vec<NetworkNode> {
+fn walk(parent: Option<&NETRESOURCEW>, depth: usize, budget: &mut usize) -> Vec<NetworkNode> {
     if depth > MAX_DEPTH || *budget == 0 {
         return Vec::new();
     }

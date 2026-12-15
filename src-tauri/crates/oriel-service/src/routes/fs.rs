@@ -1,3 +1,4 @@
+use super::blocking;
 use std::convert::Infallible;
 use std::io::SeekFrom;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,12 +71,6 @@ fn flag(value: Option<&String>) -> bool {
     matches!(value.map(|text| text.as_str()), Some("1") | Some("true"))
 }
 
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> ApiResult<T> {
-    tokio::task::spawn_blocking(job)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()).into())
-}
-
 fn target_of(query: &PathQuery) -> ApiResult<String> {
     Ok(paths::normalize_path(query.path.as_deref())?)
 }
@@ -105,17 +100,20 @@ pub async fn list(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
     if archive::is_archive_path(raw.trim()) {
         let target = raw.trim().to_string();
         let hidden = flag(query.show_hidden.as_ref());
-        let (path, parent, mut entries) =
-            blocking(move || archive::list(&target)).await??;
+        let (path, parent, mut entries) = blocking(move || archive::list(&target)).await??;
         if !hidden {
             entries.retain(|entry| !entry.hidden);
         }
-        return Ok(Json(json!({ "path": path, "parent": parent, "entries": entries })));
+        return Ok(Json(
+            json!({ "path": path, "parent": parent, "entries": entries }),
+        ));
     }
     let target = target_of(&query)?;
     let hidden = flag(query.show_hidden.as_ref());
     let (path, parent, entries) = blocking(move || entry::list(&target, hidden)).await??;
-    Ok(Json(json!({ "path": path, "parent": parent, "entries": entries })))
+    Ok(Json(
+        json!({ "path": path, "parent": parent, "entries": entries }),
+    ))
 }
 
 pub async fn stat(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
@@ -152,10 +150,9 @@ pub async fn preview(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
     if archive::is_archive_path(raw.trim()) {
         let target = raw.trim().to_string();
         let worker = target.clone();
-        let (buffer, size) = blocking(move || {
-            archive::read_entry(&worker, oriel_core::info::PREVIEW_BYTE_LIMIT)
-        })
-        .await??;
+        let (buffer, size) =
+            blocking(move || archive::read_entry(&worker, oriel_core::info::PREVIEW_BYTE_LIMIT))
+                .await??;
         let binary = buffer.contains(&0);
         let name = paths::file_name_of(&target);
         let inner = target
@@ -231,7 +228,12 @@ pub async fn size(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
 }
 
 pub async fn sizes(Json(body): Json<SizesBody>) -> ApiResult<Json<Value>> {
-    let candidates: Vec<String> = body.paths.unwrap_or_default().into_iter().take(120).collect();
+    let candidates: Vec<String> = body
+        .paths
+        .unwrap_or_default()
+        .into_iter()
+        .take(120)
+        .collect();
     let mut results: Vec<(String, info::DirectorySize)> = Vec::new();
     let mut tasks = Vec::new();
     for candidate in candidates {
@@ -272,23 +274,33 @@ pub async fn icons(Json(body): Json<IconsBody>) -> ApiResult<Json<Value>> {
 /// Whether each folder holds anything, so the grid can draw empty folders
 /// differently. One batch call for every folder on screen.
 pub async fn folder_state(Json(body): Json<FolderStateBody>) -> ApiResult<Json<Value>> {
-    let mut normalized: Vec<String> = Vec::new();
+    let mut normalized = Vec::new();
     for value in body.paths.unwrap_or_default().into_iter().take(256) {
         if let Ok(path) = paths::normalize(&value) {
-            normalized.push(path);
+            normalized.push((value, path));
         }
     }
-    let folders = blocking(move || {
-        let mut map = serde_json::Map::new();
-        for path in normalized {
-            if entry::exists(&path) {
-                map.insert(path.clone(), Value::Bool(entry::has_children(&path)));
+    let (folders, access) = blocking(move || {
+        let mut folders = serde_json::Map::new();
+        let mut access = serde_json::Map::new();
+        for (key, path) in normalized {
+            match entry::has_children(&path) {
+                Ok(has_children) => {
+                    if oriel_core::acl::has_custom_permissions(&path) {
+                        access.insert(key.clone(), json!("custom"));
+                    }
+                    folders.insert(key, Value::Bool(has_children));
+                }
+                Err(error) if error.raw_os_error() == Some(5) => {
+                    access.insert(key, json!("denied"));
+                }
+                Err(_) => {}
             }
         }
-        map
+        (folders, access)
     })
     .await?;
-    Ok(Json(json!({ "folders": folders })))
+    Ok(Json(json!({ "folders": folders, "access": access })))
 }
 
 pub async fn search(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
@@ -314,12 +326,9 @@ pub async fn search(Query(query): Query<PathQuery>) -> ApiResult<Json<Value>> {
     };
     let index_scope = query.scope.as_deref() == Some("disk");
     if index_scope {
-        if let Some(result) = search_index::manager().fast_query(
-            &root,
-            &text,
-            options.show_hidden,
-            options.limit,
-        ) {
+        if let Some(result) =
+            search_index::manager().fast_query(&root, &text, options.show_hidden, options.limit)
+        {
             return Ok(Json(json!({
                 "path": target,
                 "query": text,
@@ -395,9 +404,7 @@ impl Drop for CancelGuard {
     }
 }
 
-pub async fn search_stream(
-    Query(query): Query<PathQuery>,
-) -> ApiResult<Response> {
+pub async fn search_stream(Query(query): Query<PathQuery>) -> ApiResult<Response> {
     let target = target_of(&query)?;
     let text = query.q.clone().unwrap_or_default().trim().to_string();
     if text.is_empty() {
@@ -435,10 +442,7 @@ pub async fn search_stream(
     let target_for_priority = target.clone();
     let query_for_done = text.clone();
     let show_hidden = options.show_hidden;
-    let index_scope = matches!(
-        query.scope.as_deref(),
-        Some("disk") | Some("all")
-    );
+    let index_scope = matches!(query.scope.as_deref(), Some("disk") | Some("all"));
 
     std::thread::spawn(move || {
         let mut total = 0usize;
@@ -463,8 +467,8 @@ pub async fn search_stream(
             remaining.limit = options.limit.saturating_sub(total).max(1);
             // Start the drive walk at the folder the user is looking at; the
             // walker skips that subtree when it reaches it from the root.
-            remaining.priority = path_under(&target_for_priority, &root)
-                .then(|| target_for_priority.clone());
+            remaining.priority =
+                path_under(&target_for_priority, &root).then(|| target_for_priority.clone());
 
             // Whole-volume name searches go through the persistent FTS index
             // when it is ready; short tokens and hidden searches fall through.
@@ -482,9 +486,7 @@ pub async fn search_stream(
                     limit_reached |= count >= remaining.limit;
                     let sender = sender.clone();
                     for chunk in result.entries.chunks(400) {
-                        let _ = sender.blocking_send(SearchMessage::Matches(
-                            chunk.to_vec(),
-                        ));
+                        let _ = sender.blocking_send(SearchMessage::Matches(chunk.to_vec()));
                     }
                     continue;
                 }
@@ -580,7 +582,9 @@ pub async fn search_stream(
     )
     .boxed();
 
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
+    Ok(Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response())
 }
 
 pub async fn download(Query(query): Query<PathQuery>) -> ApiResult<Response> {
@@ -589,7 +593,13 @@ pub async fn download(Query(query): Query<PathQuery>) -> ApiResult<Response> {
         let target = raw.trim().to_string();
         let worker = target.clone();
         let (bytes, _) = blocking(move || archive::read_entry(&worker, u64::MAX)).await??;
-        let name = target.split('|').nth(1).unwrap_or("").rsplit('\\').next().unwrap_or("download");
+        let name = target
+            .split('|')
+            .nth(1)
+            .unwrap_or("")
+            .rsplit('\\')
+            .next()
+            .unwrap_or("download");
         return Response::builder()
             .header(header::CONTENT_TYPE, "application/octet-stream")
             .header(
@@ -608,7 +618,10 @@ pub async fn download(Query(query): Query<PathQuery>) -> ApiResult<Response> {
     file_response(&target, None, false).await
 }
 
-pub async fn media(Query(query): Query<PathQuery>, headers: axum::http::HeaderMap) -> ApiResult<Response> {
+pub async fn media(
+    Query(query): Query<PathQuery>,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Response> {
     let raw = query.path.clone().unwrap_or_default();
     if archive::is_archive_path(raw.trim()) {
         return Err(CoreError::bad_request(
@@ -630,9 +643,7 @@ pub async fn media(Query(query): Query<PathQuery>, headers: axum::http::HeaderMa
 }
 
 async fn file_response(target: &str, range: Option<String>, inline: bool) -> ApiResult<Response> {
-    let metadata = tokio::fs::metadata(target)
-        .await
-        .map_err(CoreError::from)?;
+    let metadata = tokio::fs::metadata(target).await.map_err(CoreError::from)?;
     let total = metadata.len();
     let mime = oriel_core::mime::for_path(target);
 
@@ -694,9 +705,10 @@ async fn file_response(target: &str, range: Option<String>, inline: bool) -> Api
     };
 
     if partial {
-        builder = builder
-            .status(StatusCode::PARTIAL_CONTENT)
-            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
+        builder = builder.status(StatusCode::PARTIAL_CONTENT).header(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{end}/{total}"),
+        );
     }
 
     builder
@@ -717,9 +729,7 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
-pub async fn events(
-    Query(query): Query<PathQuery>,
-) -> ApiResult<Response> {
+pub async fn events(Query(query): Query<PathQuery>) -> ApiResult<Response> {
     let watch = query
         .watch
         .as_deref()
@@ -732,23 +742,22 @@ pub async fn events(
     if let Some(watch_path) = watch {
         let sender = sender.clone();
         let path_for_payload = watch_path.clone();
-        let mut created = notify::recommended_watcher(
-            move |result: Result<notify::Event, notify::Error>| {
+        let mut created =
+            notify::recommended_watcher(move |result: Result<notify::Event, notify::Error>| {
                 if let Ok(event) = result {
                     let names: Vec<String> = event
                         .paths
                         .iter()
                         .filter_map(|path| {
-                            path.file_name().map(|name| name.to_string_lossy().to_string())
+                            path.file_name()
+                                .map(|name| name.to_string_lossy().to_string())
                         })
                         .collect();
-                    let payload =
-                        json!({ "path": path_for_payload, "names": names }).to_string();
+                    let payload = json!({ "path": path_for_payload, "names": names }).to_string();
                     let _ = sender.try_send(payload);
                 }
-            },
-        )
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+            })
+            .map_err(|error| CoreError::internal(error.to_string()))?;
         let _ = created.watch(
             std::path::Path::new(&watch_path),
             notify::RecursiveMode::NonRecursive,
@@ -789,7 +798,9 @@ pub async fn events(
 
     let stream = futures_util::stream::select(task_stream, stream).boxed();
 
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()).into_response())
+    Ok(Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response())
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -834,8 +845,7 @@ pub async fn acl_revoke(Json(body): Json<AclBody>) -> ApiResult<Json<Value>> {
     let path = acl_path(body.path)?;
     let trustee = body.trustee.unwrap_or_default();
     let recursive = body.recursive.unwrap_or(false);
-    let result =
-        blocking(move || oriel_core::acl::revoke(&path, &trustee, recursive)).await??;
+    let result = blocking(move || oriel_core::acl::revoke(&path, &trustee, recursive)).await??;
     Ok(Json(json!(result)))
 }
 

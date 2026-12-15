@@ -14,11 +14,11 @@ use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDL
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{
     FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_STORAGE_EJECT_MEDIA,
     IOCTL_STORAGE_MEDIA_REMOVAL, PREVENT_MEDIA_REMOVAL,
 };
+use windows::Win32::System::IO::DeviceIoControl;
 
 use crate::error::{CoreError, Result};
 use crate::paths::wide_path;
@@ -61,13 +61,7 @@ pub fn eject(root: &str) -> Result<()> {
             None,
         )
     }
-    .map_err(|error| {
-        CoreError::new(
-            500,
-            "EJECT_FAILED",
-            format!("无法打开 {letter}:：{error}"),
-        )
-    })?;
+    .map_err(|error| CoreError::new(500, "EJECT_FAILED", format!("无法打开 {letter}:：{error}")))?;
 
     let mut locked = false;
     for attempt in 0..LOCK_ATTEMPTS {
@@ -110,16 +104,22 @@ pub fn eject(root: &str) -> Result<()> {
         )
     };
 
-    let ejected =
-        unsafe { DeviceIoControl(handle, IOCTL_STORAGE_EJECT_MEDIA, None, 0, None, 0, None, None) };
+    let ejected = unsafe {
+        DeviceIoControl(
+            handle,
+            IOCTL_STORAGE_EJECT_MEDIA,
+            None,
+            0,
+            None,
+            0,
+            None,
+            None,
+        )
+    };
     close(handle);
 
     ejected.map_err(|error| {
-        CoreError::new(
-            500,
-            "EJECT_FAILED",
-            format!("弹出 {letter}: 失败：{error}"),
-        )
+        CoreError::new(500, "EJECT_FAILED", format!("弹出 {letter}: 失败：{error}"))
     })?;
     // The drive list is cached for 30 s; the media is gone now.
     crate::drives::invalidate();

@@ -43,7 +43,7 @@ export function useShortcuts() {
 
       // Let HeroUI collections and overlays handle their own keyboard
       // interactions instead of hijacking them for file actions.
-      if (element?.closest("[role='listbox'], [role='menu'], [role='dialog']")) {
+      if (element?.closest("[role='listbox'], [role='menu'], [role='dialog'], [data-file-shortcuts-disabled]")) {
         return;
       }
 

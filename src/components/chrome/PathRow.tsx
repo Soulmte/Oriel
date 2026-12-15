@@ -51,13 +51,13 @@ export function PathRow({
         title={`${copyText}\n点击复制路径`}
         aria-label="复制路径"
         className={clsx(
-          "group ml-auto flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-[6px] border pl-2 pr-1.5",
+          "group ml-auto flex min-h-7 min-w-0 max-w-full items-center gap-1.5 rounded-[6px] border py-1 pl-2 pr-1.5",
           "outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-mac-blue/50",
           "border-black/[0.06] bg-black/[0.04] hover:border-black/[0.12] hover:bg-black/[0.07]",
           "dark:border-white/[0.08] dark:bg-white/[0.06] dark:hover:border-white/[0.14] dark:hover:bg-white/[0.11]",
         )}
       >
-        <span className="min-w-0 truncate text-left font-mono text-[11px] leading-none text-mac-text">
+        <span className="min-w-0 truncate text-left font-mono text-[11px] leading-[1.65] text-mac-text">
           {value}
         </span>
         {copied ? (

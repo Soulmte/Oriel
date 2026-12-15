@@ -4,6 +4,7 @@
 //! the device next to the drives. Browsing an MTP device is owned by the
 //! Windows shell, so the UI hands the user over to Explorer for the contents.
 
+use crate::wide;
 use serde::Serialize;
 use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Devices::PortableDevices::IPortableDeviceManager;
@@ -16,8 +17,7 @@ use crate::error::{CoreError, Result};
 
 /// CLSID_PortableDeviceManager. The windows crate exposes the interface but not
 /// the coclass, so the GUID is spelled out here.
-const PORTABLE_DEVICE_MANAGER_CLSID: GUID =
-    GUID::from_u128(0x0af10cec_2ecd_4b92_9581_34f6ae0637f3);
+const PORTABLE_DEVICE_MANAGER_CLSID: GUID = GUID::from_u128(0x0af10cec_2ecd_4b92_9581_34f6ae0637f3);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,12 +104,11 @@ where
     if call(PWSTR(buffer.as_mut_ptr()), &mut length).is_err() {
         return String::new();
     }
-    let end = buffer.iter().position(|value| *value == 0).unwrap_or(buffer.len());
+    let end = buffer
+        .iter()
+        .position(|value| *value == 0)
+        .unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])
-}
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 /// Opens This PC, where Windows lists the attached device and its storage.

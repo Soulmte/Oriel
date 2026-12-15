@@ -8,20 +8,18 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR};
+use windows::core::{Interface, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Storage::FileSystem::{
-    GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_READONLY,
-    FILE_FLAGS_AND_ATTRIBUTES,
+    GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_READONLY, FILE_FLAGS_AND_ATTRIBUTES,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDataObject,
-    IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IDataObject, IPersistFile,
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::UI::Shell::{
-    IAssocHandler, IEnumAssocHandlers, IShellFolder, IShellLinkW, ShellExecuteW,
-    ASSOC_FILTER, ASSOC_FILTER_NONE, ASSOC_FILTER_RECOMMENDED, OPENASINFO,
-    OAIF_ALLOW_REGISTRATION, OAIF_EXEC, SHAssocEnumHandlers, SHBindToParent,
-    SHOpenWithDialog, SHParseDisplayName,
+    IAssocHandler, IEnumAssocHandlers, IShellFolder, IShellLinkW, SHAssocEnumHandlers,
+    SHBindToParent, SHOpenWithDialog, SHParseDisplayName, ShellExecuteW, ASSOC_FILTER,
+    ASSOC_FILTER_NONE, ASSOC_FILTER_RECOMMENDED, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -29,8 +27,7 @@ use crate::{entry, paths, CoreError, Result};
 
 /// CLSID_ShellLink. The windows crate exports it as `ShellLink`; defining the
 /// GUID here keeps the call site obvious and avoids a naming surprise.
-const SHELL_LINK_CLSID: GUID =
-    GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
+const SHELL_LINK_CLSID: GUID = GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
 
 fn shell_error(action: &str) -> CoreError {
     CoreError::internal(format!("{action}失败：系统没有接受这个操作"))
@@ -88,37 +85,44 @@ pub fn create_shortcut(target: &str) -> Result<String> {
     if initialized {
         unsafe { CoUninitialize() };
     }
-    result.map_err(|error| {
-        CoreError::internal(format!("创建快捷方式失败：{error}"))
-    })?;
+    result.map_err(|error| CoreError::internal(format!("创建快捷方式失败：{error}")))?;
 
     Ok(link_path.to_string_lossy().to_string())
+}
+
+pub(crate) fn update_readonly(path: &std::path::Path, readonly: bool) -> Result<()> {
+    let target = HSTRING::from(path.as_os_str());
+    let attributes = unsafe { GetFileAttributesW(&target) };
+    if attributes == u32::MAX {
+        return Err(CoreError::internal(format!(
+            "无法读取属性：{}",
+            path.display()
+        )));
+    }
+    let bits = if readonly {
+        attributes | FILE_ATTRIBUTE_READONLY.0
+    } else {
+        attributes & !FILE_ATTRIBUTE_READONLY.0
+    };
+    unsafe { SetFileAttributesW(&target, FILE_FLAGS_AND_ATTRIBUTES(bits)) }.map_err(|error| {
+        CoreError::internal(format!("设置属性失败（{}）：{error}", path.display()))
+    })
 }
 
 /// Toggle FILE_ATTRIBUTE_READONLY without disturbing the other attribute bits.
 pub fn set_readonly(targets: &[String], readonly: bool) -> Result<u32> {
     if targets.is_empty() {
-        return Err(CoreError::bad_request("INVALID_BODY", "没有选中要操作的项目"));
+        return Err(CoreError::bad_request(
+            "INVALID_BODY",
+            "没有选中要操作的项目",
+        ));
     }
 
     let mut changed = 0;
     for raw in targets {
         let target = paths::normalize(raw)?;
         entry::stat(&target)?;
-        let target_h = HSTRING::from(target.as_str());
-        let attributes = unsafe { GetFileAttributesW(&target_h) };
-        if attributes == u32::MAX {
-            return Err(CoreError::internal(format!("无法读取属性：{target}")));
-        }
-        let bits = if readonly {
-            attributes | FILE_ATTRIBUTE_READONLY.0
-        } else {
-            attributes & !FILE_ATTRIBUTE_READONLY.0
-        };
-        unsafe { SetFileAttributesW(&target_h, FILE_FLAGS_AND_ATTRIBUTES(bits)) }
-            .map_err(|error| {
-                CoreError::internal(format!("设置属性失败（{target}）：{error}"))
-            })?;
+        update_readonly(std::path::Path::new(&target), readonly)?;
         changed += 1;
     }
     Ok(changed)
@@ -153,16 +157,13 @@ fn enumerate_handlers(
     filter: ASSOC_FILTER,
 ) -> windows::core::Result<Vec<IAssocHandler>> {
     let extension = HSTRING::from(extension);
-    let enumerator: IEnumAssocHandlers =
-        unsafe { SHAssocEnumHandlers(&extension, filter)? };
+    let enumerator: IEnumAssocHandlers = unsafe { SHAssocEnumHandlers(&extension, filter)? };
     let mut handlers = Vec::new();
     loop {
         let mut slot: Option<IAssocHandler> = None;
         let mut fetched = 0u32;
         // S_FALSE marks the end of the enumeration, not an error.
-        let _ = unsafe {
-            enumerator.Next(std::slice::from_mut(&mut slot), Some(&mut fetched))
-        };
+        let _ = unsafe { enumerator.Next(std::slice::from_mut(&mut slot), Some(&mut fetched)) };
         if fetched == 0 {
             break;
         }
@@ -173,7 +174,7 @@ fn enumerate_handlers(
     Ok(handlers)
 }
 
-fn handler_fields(handler: &IAssocHandler) -> Option<(String, String, Option<String>, bool)> {
+fn handler_fields(handler: &IAssocHandler) -> Option<(String, String, Option<String>)> {
     let id = take_pwstr(unsafe { handler.GetName() }.ok()?);
     if id.is_empty() {
         return None;
@@ -188,12 +189,15 @@ fn handler_fields(handler: &IAssocHandler) -> Option<(String, String, Option<Str
     let mut icon_index = 0i32;
     let icon = if unsafe { handler.GetIconLocation(&mut icon_ptr, &mut icon_index) }.is_ok() {
         let path = take_pwstr(icon_ptr);
-        if path.is_empty() { None } else { Some(path) }
+        if path.is_empty() {
+            None
+        } else {
+            Some(path)
+        }
     } else {
         None
     };
-    let recommended = unsafe { handler.IsRecommended() }.is_ok();
-    Some((id, name, icon, recommended))
+    Some((id, name, icon))
 }
 
 /// Applications registered for this file's extension, recommended ones first.
@@ -205,58 +209,39 @@ pub fn open_with_apps(target: &str) -> Result<Vec<OpenWithApp>> {
         return Ok(Vec::new());
     }
 
-    let initialized = com_started();
-    let result = (|| -> windows::core::Result<Vec<OpenWithApp>> {
+    crate::icons::with_com(COINIT_APARTMENTTHREADED, || {
         let extension = format!(".{}", stat.ext);
-        // The shell's own “suggested” set comes from the recommended filter;
-        // the unfiltered list (editors and other registered tools) fills the
-        // rest of the submenu.
-        let recommended_handlers =
-            enumerate_handlers(&extension, ASSOC_FILTER_RECOMMENDED).unwrap_or_default();
-        let all_handlers =
-            enumerate_handlers(&extension, ASSOC_FILTER_NONE).unwrap_or_default();
         let mut seen = HashSet::new();
         let mut apps = Vec::new();
-        for (index, handler) in recommended_handlers.iter().enumerate() {
-            let Some((identity, name, icon, _)) = handler_fields(handler) else {
-                continue;
-            };
-            if !seen.insert(identity.to_lowercase()) {
-                continue;
+        for (filter, prefix, recommended) in [
+            (ASSOC_FILTER_RECOMMENDED, "r", true),
+            (ASSOC_FILTER_NONE, "a", false),
+        ] {
+            let start = apps.len();
+            let handlers = enumerate_handlers(&extension, filter).unwrap_or_default();
+            for (index, handler) in handlers.iter().enumerate() {
+                let Some((identity, name, icon)) = handler_fields(handler) else {
+                    continue;
+                };
+                if seen.insert(identity.to_lowercase()) {
+                    apps.push(OpenWithApp {
+                        id: format!("{prefix}:{index}"),
+                        name,
+                        icon,
+                        recommended,
+                    });
+                }
             }
-            apps.push(OpenWithApp {
-                id: format!("r:{index}"),
-                name,
-                icon,
-                recommended: true,
-            });
-        }
-        let mut extra = Vec::new();
-        for (index, handler) in all_handlers.iter().enumerate() {
-            let Some((identity, name, icon, _)) = handler_fields(handler) else {
-                continue;
-            };
-            if !seen.insert(identity.to_lowercase()) {
-                continue;
+            if !recommended {
+                apps[start..].sort_by_cached_key(|app| app.name.to_lowercase());
             }
-            extra.push(OpenWithApp {
-                id: format!("a:{index}"),
-                name,
-                icon,
-                recommended: false,
-            });
+            if apps.len() >= 30 {
+                break;
+            }
         }
-        extra.sort_by(|left, right| {
-            left.name.to_lowercase().cmp(&right.name.to_lowercase())
-        });
-        apps.extend(extra);
         apps.truncate(30);
         Ok(apps)
-    })();
-    if initialized {
-        unsafe { CoUninitialize() };
-    }
-    result.map_err(|error| CoreError::internal(format!("读取打开方式失败：{error}")))
+    })
 }
 
 /// Invoke one of the handlers returned by `open_with_apps`.
@@ -280,9 +265,8 @@ pub fn open_with_app(target: &str, handler_id: &str) -> Result<()> {
             "打开方式的应用标识无效",
         ));
     };
-    let index = index.map_err(|_| {
-        CoreError::bad_request("INVALID_HANDLER", "打开方式的应用标识无效")
-    })?;
+    let index =
+        index.map_err(|_| CoreError::bad_request("INVALID_HANDLER", "打开方式的应用标识无效"))?;
 
     let initialized = com_started();
     let result = (|| -> windows::core::Result<bool> {
@@ -295,18 +279,9 @@ pub fn open_with_app(target: &str, handler_id: &str) -> Result<()> {
         // way Explorer does: bind to the item's parent folder and ask that
         // folder for the child's IDataObject.
         let mut pidl = std::ptr::null_mut();
-        unsafe {
-            SHParseDisplayName(
-                &HSTRING::from(target.as_str()),
-                None,
-                &mut pidl,
-                0,
-                None,
-            )?
-        };
+        unsafe { SHParseDisplayName(&HSTRING::from(target.as_str()), None, &mut pidl, 0, None)? };
         let mut child = std::ptr::null_mut();
-        let parent: IShellFolder =
-            unsafe { SHBindToParent(pidl, Some(&mut child)) }?;
+        let parent: IShellFolder = unsafe { SHBindToParent(pidl, Some(&mut child)) }?;
         let child_ptr = child as *const _;
         let data: IDataObject = unsafe {
             parent.GetUIObjectOf(
@@ -459,11 +434,7 @@ pub fn send_to_items() -> Vec<SendToItem> {
         })
         .collect();
 
-    items.sort_by(|left, right| {
-        left.name
-            .to_lowercase()
-            .cmp(&right.name.to_lowercase())
-    });
+    items.sort_by_cached_key(|item| item.name.to_lowercase());
     items.truncate(50);
     items
 }
@@ -471,7 +442,10 @@ pub fn send_to_items() -> Vec<SendToItem> {
 /// Hand the selected paths to a SendTo target (shortcut or executable).
 pub fn send_to(target: &str, selected: &[String]) -> Result<()> {
     if selected.is_empty() {
-        return Err(CoreError::bad_request("INVALID_BODY", "没有选中要发送的项目"));
+        return Err(CoreError::bad_request(
+            "INVALID_BODY",
+            "没有选中要发送的项目",
+        ));
     }
     let target = paths::normalize(target)?;
     if !Path::new(&target).exists() {

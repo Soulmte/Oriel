@@ -1,4 +1,5 @@
 import { ToggleButton, ToggleButtonGroup } from "@heroui/react";
+import { SelectionSample } from "./SettingsSamples";
 import { useExplorer } from "../../store/explorer";
 import {
   SEGMENT_CLASS,
@@ -12,6 +13,8 @@ import {
 export function SettingsOperations() {
   const singleClickOpen = useExplorer((state) => state.singleClickOpen);
   const setSingleClickOpen = useExplorer((state) => state.setSingleClickOpen);
+  const itemCheckboxes = useExplorer(state => state.itemCheckboxes);
+  const setItemCheckboxes = useExplorer(state => state.setItemCheckboxes);
   const selectionBar = useExplorer((state) => state.selectionBar);
   const setSelectionBar = useExplorer((state) => state.setSelectionBar);
   const startLocation = useExplorer((state) => state.startLocation);
@@ -31,6 +34,7 @@ export function SettingsOperations() {
       />
 
       <SettingsSection title="鼠标与选择">
+        <SelectionSample />
         <SettingsRow
           title="单击打开"
           detail="点一下就直接打开项目，按住 Ctrl / Shift 仍可多选"
@@ -42,6 +46,9 @@ export function SettingsOperations() {
           />
         </SettingsRow>
 
+        <SettingsRow title="显示项目复选框" detail="在列表和网格中直接勾选多个项目">
+          <SettingsSwitch label="显示项目复选框" selected={itemCheckboxes} onChange={setItemCheckboxes} />
+        </SettingsRow>
         <SettingsRow
           title="选中时在状态栏显示操作"
           detail="选中项目时在窗口底部状态栏内显示常用操作，不必每次都右键"
@@ -88,6 +95,7 @@ export function SettingsOperations() {
         >
           <SettingsSwitch
             label="恢复上次的标签页"
+            disabled={startLocation !== "last"}
             selected={restoreTabs}
             onChange={setRestoreTabs}
           />

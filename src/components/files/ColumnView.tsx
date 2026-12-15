@@ -132,7 +132,7 @@ function ColumnRow({
       <FileName
         entry={entry}
         showExtensions={showExtensions}
-        className="min-w-0 flex-1"
+        className="min-w-0 flex-1 leading-[18px]"
       />
       <TagDots path={entry.path} size={5} max={2} />
     </div>

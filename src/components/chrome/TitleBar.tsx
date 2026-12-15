@@ -186,19 +186,16 @@ export function TitleBar() {
         dragStart.current = null;
       }}
       onDoubleClick={(event) => {
-        if ((event.target as HTMLElement).closest("button")) return;
+        if ((event.target as Element).closest("button, [data-no-drag]")) return;
         void toggleMaximizeWindow();
       }}
       className="relative flex h-[40px] shrink-0 items-center border-b border-mac-line bg-mac-chrome/85 pl-2 backdrop-blur-2xl"
     >
       {route === "files" && layout === "1" && tabs.length > 0 ? (
         <div className="flex h-full min-w-0 flex-1 items-center">
-          <div data-no-drag className="flex h-full min-w-0 items-center">
-            <TabBar inline />
-          </div>
-          {/* Everything right of the tabs drags the window; 24 px stay free
-              even when the strip is full, so the bar never becomes stuck. */}
-          <div className="h-full min-w-6 flex-1 shrink-0" />
+          <TabBar inline />
+          {/* Reserve a drag target even when the tab strip overflows. */}
+          <div className="h-full min-w-12 flex-1" />
         </div>
       ) : (
         <>
@@ -211,7 +208,7 @@ export function TitleBar() {
         </>
       )}
 
-      <div className="flex h-full items-center gap-0.5 pr-2">
+      <div className="flex h-full shrink-0 items-center gap-0.5 pr-2">
         <CaptionButton label="最小化" onPress={() => void minimizeWindow()}>
           <WindowGlyph kind="minimize" />
         </CaptionButton>

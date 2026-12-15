@@ -1,5 +1,33 @@
-@import "tailwindcss";
-@import "@heroui/styles";
+@import "tailwindcss" source(".");
+@import "tw-animate-css";
+@import "@heroui/styles/base" layer(base);
+@import "@heroui/styles/base/scrollbar.css" layer(base);
+
+/* Keep HeroUI primitives before the widgets that compose them. */
+@import "@heroui/styles/components/close-button.css" layer(components);
+@import "@heroui/styles/components/label.css" layer(components);
+@import "@heroui/styles/components/button.css" layer(components);
+@import "@heroui/styles/components/button-group.css" layer(components);
+@import "@heroui/styles/components/toggle-button.css" layer(components);
+@import "@heroui/styles/components/toggle-button-group.css" layer(components);
+@import "@heroui/styles/components/dropdown.css" layer(components);
+@import "@heroui/styles/components/menu-item.css" layer(components);
+@import "@heroui/styles/components/menu-section.css" layer(components);
+@import "@heroui/styles/components/menu.css" layer(components);
+@import "@heroui/styles/components/meter.css" layer(components);
+@import "@heroui/styles/components/spinner.css" layer(components);
+@import "@heroui/styles/components/input.css" layer(components);
+@import "@heroui/styles/components/input-group.css" layer(components);
+@import "@heroui/styles/components/search-field.css" layer(components);
+@import "@heroui/styles/components/header.css" layer(components);
+@import "@heroui/styles/components/separator.css" layer(components);
+@import "@heroui/styles/components/modal.css" layer(components);
+@import "@heroui/styles/components/popover.css" layer(components);
+@import "@heroui/styles/components/tooltip.css" layer(components);
+@import "@heroui/styles/components/scroll-shadow.css" layer(components);
+@import "@heroui/styles/themes/default" layer(theme);
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";
 
 @theme {
   --font-sans:
@@ -534,36 +562,42 @@ html[data-motion="reduced"] *::after {
  * accent is a solid colour `--accent-gradient` is `none`, so the background
  * colour alone paints it.
  */
+.accent-wash {
+  background: linear-gradient(110deg,
+    color-mix(in srgb, var(--color-mac-blue) 19%, transparent),
+    color-mix(in srgb, var(--accent-to, var(--color-mac-blue)) 14%, transparent));
+}
+[data-accent-gradient] :is(.bg-mac-blue, .tool-action-primary),
 .accent-fill {
   background-color: var(--color-mac-blue);
   background-image: var(--accent-gradient, none);
 }
 
-/*
- * Selection: the configured accent gradient at low strength. A solid accent
- * fill hid the icon's own colours behind a vivid wash; this keeps the gradient
- * visible while the artwork inside stays readable.
- */
+/* Keep selection behind the artwork. List highlights are inset without moving columns. */
 .accent-selection {
-  background-color: color-mix(in srgb, var(--color-mac-blue) 16%, transparent);
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-mac-blue) 24%, transparent) 0%,
-    color-mix(in srgb, var(--accent-to, var(--color-mac-blue)) 24%, transparent) 100%
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--color-mac-blue) 34%, transparent);
+  --selection-strength: 19%;
+  --selection-fill: linear-gradient(105deg,
+    color-mix(in srgb, var(--color-mac-blue) var(--selection-strength), transparent),
+    color-mix(in srgb, var(--accent-to, var(--color-mac-blue)) var(--selection-strength), transparent));
+  background-image: var(--selection-fill);
 }
-
-.dark .accent-selection {
-  background-color: color-mix(in srgb, var(--color-mac-blue) 22%, transparent);
-  background-image: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-mac-blue) 32%, transparent) 0%,
-    color-mix(in srgb, var(--accent-to, var(--color-mac-blue)) 32%, transparent) 100%
-  );
-  box-shadow: inset 0 0 0 1px
-    color-mix(in srgb, var(--color-mac-blue) 44%, transparent);
+:is(.dark, [data-theme="dark"]) .accent-selection { --selection-strength: 30%; }
+.accent-selection .text-mac-muted {
+  color: color-mix(in srgb, var(--color-mac-text) 74%, var(--color-mac-muted));
+}
+.file-list-row.accent-selection {
+  isolation: isolate;
+  position: relative;
+  background-image: none;
+}
+.file-list-row.accent-selection::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px 7px;
+  border-radius: 6px;
+  background: var(--selection-fill);
+  pointer-events: none;
 }
 
 /*
@@ -589,21 +623,13 @@ html[data-motion="reduced"] *::after {
   color: #fff;
 }
 
-/*
- * Thumbnail edge. A white PDF/Office/text page on a light window had no
- * boundary at all. `drop-shadow` follows the rendered alpha, so the edge wraps
- * the artwork instead of the square letterbox around a portrait page.
- */
+/* Avoid fractional outlines: at list size they turn into a dark frame. */
 .thumb-frame {
-  filter: drop-shadow(0.5px 0.5px 0 rgba(0, 0, 0, 0.32))
-    drop-shadow(-0.5px -0.5px 0 rgba(0, 0, 0, 0.32))
-    drop-shadow(0 2px 5px rgba(0, 0, 0, 0.18));
+  border: 0;
+  box-shadow: none;
 }
-
-:is(.dark, [data-theme="dark"]) .thumb-frame {
-  filter: drop-shadow(0.5px 0.5px 0 rgba(255, 255, 255, 0.16))
-    drop-shadow(-0.5px -0.5px 0 rgba(255, 255, 255, 0.16))
-    drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
+.thumb-frame[data-large="true"] {
+  box-shadow: 0 2px 4px -2px rgb(21 34 52 / 14%);
 }
 
 /*
@@ -640,3 +666,20 @@ html[data-motion="reduced"] *::after {
   margin: 0 !important;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
 }
+
+/* Match the compact action buttons in the rename and archive sheets. */
+.permanent-delete-actions button {
+  height: 28px;
+  min-width: 72px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+
+/* Fade the artwork only: names, selection and folder stamps stay sharp. */
+.hidden-entry-art {
+  opacity: 0.48;
+  filter: saturate(0.55) blur(0.55px);
+}
+:is(.dark, [data-theme="dark"]) .hidden-entry-art { opacity: 0.56; }

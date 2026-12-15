@@ -1,8 +1,8 @@
+use super::blocking;
 use std::convert::Infallible;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Instant;
 
 use axum::extract::{Query, State};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -13,14 +13,14 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use oriel_core::cleanup::CleanupEvent;
-use oriel_core::{apps, cleanup, devices, drives, eject, fonts, locks, network, ports, processes, special, system};
+use oriel_core::{
+    apps, cleanup, devices, drives, eject, fonts, locks, network, ports, processes, special, system,
+};
 
 use crate::{ApiResult, AppState, CoreError};
 
 #[derive(Deserialize)]
 pub struct DrivesQuery {
-    #[serde(default)]
-    #[allow(dead_code)]
     refresh: Option<String>,
 }
 
@@ -33,13 +33,6 @@ pub struct DrivePathQuery {
 pub struct DriveLabelBody {
     path: Option<String>,
     label: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub struct PortsQuery {
-    #[serde(default)]
-    #[allow(dead_code)]
-    refresh: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -131,25 +124,19 @@ pub async fn info(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 pub async fn drives(Query(query): Query<DrivesQuery>) -> ApiResult<Json<Value>> {
     let force = query.refresh.is_some();
-    let list = tokio::task::spawn_blocking(move || drives::list(force))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(move || drives::list(force)).await?;
     Ok(Json(json!(list)))
 }
 
 pub async fn special() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(special::list)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(special::list).await?;
     Ok(Json(json!(list)))
 }
 
 /// Ejects the media of a removable drive (the Explorer “弹出” action).
 pub async fn eject_drive(Json(body): Json<EjectBody>) -> ApiResult<Json<Value>> {
     let path = body.path.unwrap_or_default();
-    tokio::task::spawn_blocking(move || eject::eject(&path))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || eject::eject(&path)).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -208,13 +195,12 @@ fn hardware_info(drive: &drives::Drive) -> Option<Value> {
 
 pub async fn drive_details(Query(query): Query<DrivePathQuery>) -> ApiResult<Json<Value>> {
     let path = query.path.unwrap_or_default();
-    let (details, hardware) = tokio::task::spawn_blocking(move || {
+    let (details, hardware) = blocking(move || {
         let details = drives::details(&path)?;
         let hardware = hardware_info(&details.drive);
         Ok::<_, CoreError>((details, hardware))
     })
-    .await
-    .map_err(|error| CoreError::internal(error.to_string()))??;
+    .await??;
 
     let mut value = json!(details);
     if let (Some(object), Some(hardware)) = (value.as_object_mut(), hardware) {
@@ -227,17 +213,13 @@ pub async fn drive_details(Query(query): Query<DrivePathQuery>) -> ApiResult<Jso
 pub async fn rename_drive(Json(body): Json<DriveLabelBody>) -> ApiResult<Json<Value>> {
     let path = body.path.unwrap_or_default();
     let label = body.label.unwrap_or_default();
-    tokio::task::spawn_blocking(move || drives::set_label(&path, &label))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || drives::set_label(&path, &label)).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
 /// Active mapped network drives.
 pub async fn network_list() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(network::connections)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(network::connections).await?;
     Ok(Json(json!(list)))
 }
 
@@ -282,63 +264,49 @@ pub async fn network_connect(Json(body): Json<NetworkConnectBody>) -> ApiResult<
 pub async fn network_disconnect(Json(body): Json<NetworkDisconnectBody>) -> ApiResult<Json<Value>> {
     let local = body.local.unwrap_or_default();
     let force = body.force.unwrap_or(false);
-    tokio::task::spawn_blocking(move || network::disconnect(&local, force))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || network::disconnect(&local, force)).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
 /// Attached MTP phones and cameras.
 pub async fn portable_devices() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(devices::list)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(devices::list).await?;
     Ok(Json(json!(list)))
 }
 
 /// Hands the user to This PC: MTP contents are browsed by the Windows shell.
 pub async fn portable_devices_open() -> ApiResult<Json<Value>> {
-    tokio::task::spawn_blocking(devices::open_in_shell)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(devices::open_in_shell).await??;
     Ok(Json(json!({ "ok": true })))
 }
 
 pub async fn fonts() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(fonts::list)
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(fonts::list).await?;
     Ok(Json(json!({ "fonts": list })))
 }
 
-pub async fn ports(
-    State(state): State<Arc<AppState>>,
-    Query(_query): Query<PortsQuery>,
-) -> ApiResult<Json<Value>> {
+pub async fn ports(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let pid = state.service_pid;
     let port = state.service_port;
-    let list = tokio::task::spawn_blocking(move || ports::list(pid, port))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(move || ports::list(pid, port)).await?;
     Ok(Json(json!(list)))
 }
 
-pub async fn kill_port(State(state): State<Arc<AppState>>, Json(body): Json<KillBody>) -> ApiResult<Json<Value>> {
+pub async fn kill_port(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<KillBody>,
+) -> ApiResult<Json<Value>> {
     let pid = body
         .pid
         .ok_or_else(|| CoreError::bad_request("INVALID_PID", "进程号无效"))?;
     let service_pid = state.service_pid;
-    tokio::task::spawn_blocking(move || ports::kill(pid, service_pid))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || ports::kill(pid, service_pid)).await??;
     Ok(Json(json!({ "ok": true, "pid": pid })))
 }
 
 pub async fn processes(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let service_pid = state.service_pid;
-    let list = tokio::task::spawn_blocking(move || processes::list(service_pid))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(move || processes::list(service_pid)).await?;
     Ok(Json(json!({ "items": list, "servicePid": service_pid })))
 }
 
@@ -350,9 +318,7 @@ pub async fn kill_process(
         .pid
         .ok_or_else(|| CoreError::bad_request("INVALID_PID", "进程号无效"))?;
     let service_pid = state.service_pid;
-    tokio::task::spawn_blocking(move || processes::kill(pid, service_pid))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    blocking(move || processes::kill(pid, service_pid)).await??;
     Ok(Json(json!({ "ok": true, "pid": pid })))
 }
 
@@ -362,34 +328,22 @@ pub async fn locks(
 ) -> ApiResult<Json<Value>> {
     let path = query.path.unwrap_or_default();
     let service_pid = state.service_pid;
-    let list = tokio::task::spawn_blocking(move || locks::who_locks(&path, service_pid))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let list = blocking(move || locks::who_locks(&path, service_pid)).await??;
     Ok(Json(json!(list)))
 }
 
-pub async fn cleanup(
-    Query(query): Query<CleanupQuery>,
-) -> ApiResult<Json<Value>> {
+pub async fn cleanup(Query(query): Query<CleanupQuery>) -> ApiResult<Json<Value>> {
     let drive = query.drive.unwrap_or_else(|| "C".to_string());
-    let report = tokio::task::spawn_blocking(move || cleanup::analyze(&drive))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let report = blocking(move || cleanup::analyze(&drive)).await??;
     Ok(Json(json!(report)))
 }
 
 pub async fn cleanup_run(Json(body): Json<CleanupBody>) -> ApiResult<Json<Value>> {
     let ids = body.ids.unwrap_or_default();
     if ids.is_empty() {
-        return Err(CoreError::bad_request(
-            "INVALID_TARGET",
-            "请选择要清理的项目",
-        )
-        .into());
+        return Err(CoreError::bad_request("INVALID_TARGET", "请选择要清理的项目").into());
     }
-    let result = tokio::task::spawn_blocking(move || cleanup::clean(&ids))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let result = blocking(move || cleanup::clean(&ids)).await?;
     Ok(Json(json!(result)))
 }
 
@@ -444,9 +398,9 @@ fn cleanup_event(event: CleanupEvent) -> Event {
         CleanupEvent::Done {
             partial,
             scanned_at,
-        } => Event::default().event("done").data(
-            json!({ "partial": partial, "scannedAt": scanned_at }).to_string(),
-        ),
+        } => Event::default()
+            .event("done")
+            .data(json!({ "partial": partial, "scannedAt": scanned_at }).to_string()),
         CleanupEvent::Error(message) => Event::default()
             .event("error")
             .data(json!({ "message": message }).to_string()),
@@ -461,16 +415,16 @@ fn cleanup_sse(receiver: tokio::sync::mpsc::Receiver<CleanupEvent>) -> Response 
             .map(|event| (Ok::<Event, Infallible>(cleanup_event(event)), receiver))
     })
     .boxed();
-    Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 
 pub async fn cleanup_stream(Query(query): Query<CleanupStreamQuery>) -> Response {
     let path = query.path.unwrap_or_else(|| "C:\\".to_string());
     let (sender, receiver) = tokio::sync::mpsc::channel::<CleanupEvent>(256);
     std::thread::spawn(move || {
-        cleanup::stream_tree(&path, |event| {
-            sender.blocking_send(event).is_ok()
-        });
+        cleanup::stream_tree(&path, |event| sender.blocking_send(event).is_ok());
     });
     cleanup_sse(receiver)
 }
@@ -484,9 +438,7 @@ pub async fn cleanup_categories() -> Response {
 }
 
 pub async fn installed_apps() -> ApiResult<Json<Value>> {
-    let list = tokio::task::spawn_blocking(|| apps::list(true))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let list = blocking(|| apps::list(true)).await?;
     Ok(Json(json!(list)))
 }
 
@@ -495,9 +447,7 @@ pub async fn app_sizes(Json(body): Json<AppSizesBody>) -> ApiResult<Json<Value>>
     if ids.is_empty() {
         return Ok(Json(json!({ "sizes": {} })));
     }
-    let sizes = tokio::task::spawn_blocking(move || apps::measure_sizes(&ids))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let sizes = blocking(move || apps::measure_sizes(&ids)).await?;
     Ok(Json(json!({ "sizes": sizes })))
 }
 
@@ -507,9 +457,7 @@ pub async fn app_uninstall(Json(body): Json<UninstallBody>) -> ApiResult<Json<Va
         return Err(CoreError::bad_request("INVALID_APP", "缺少应用标识").into());
     }
     let quiet = body.quiet.unwrap_or(false);
-    let pid = tokio::task::spawn_blocking(move || apps::launch(&id, quiet))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let pid = blocking(move || apps::launch(&id, quiet)).await??;
     Ok(Json(json!({ "ok": true, "pid": pid })))
 }
 
@@ -517,9 +465,7 @@ pub async fn app_status(Json(body): Json<AppStatusBody>) -> ApiResult<Json<Value
     let Some(pid) = body.pid.filter(|pid| *pid > 0) else {
         return Err(CoreError::bad_request("INVALID_PID", "进程号无效").into());
     };
-    let running = tokio::task::spawn_blocking(move || apps::process_state(pid))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let running = blocking(move || apps::process_state(pid)).await?;
     Ok(Json(json!({ "running": running })))
 }
 
@@ -528,9 +474,7 @@ pub async fn app_leftovers(Json(body): Json<AppBody>) -> ApiResult<Json<Value>> 
     if id.is_empty() {
         return Err(CoreError::bad_request("INVALID_APP", "缺少应用标识").into());
     }
-    let report = tokio::task::spawn_blocking(move || apps::leftovers(&id))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let report = blocking(move || apps::leftovers(&id)).await??;
     Ok(Json(json!(report)))
 }
 
@@ -544,13 +488,6 @@ pub async fn app_clean(Json(body): Json<AppCleanBody>) -> ApiResult<Json<Value>>
     if registry.is_empty() && paths.is_empty() {
         return Err(CoreError::bad_request("INVALID_TARGET", "请选择要删除的残留项").into());
     }
-    let report = tokio::task::spawn_blocking(move || apps::clean(&id, &registry, &paths))
-        .await
-        .map_err(|error| CoreError::internal(error.to_string()))??;
+    let report = blocking(move || apps::clean(&id, &registry, &paths)).await??;
     Ok(Json(json!(report)))
-}
-
-#[allow(dead_code)]
-fn elapsed_guard(started: Instant) -> u64 {
-    started.elapsed().as_secs()
 }

@@ -34,8 +34,7 @@ const SKIP_NAMES: [&str; 4] = [
 ];
 
 const IMAGE_EXTS: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "tif", "tiff", "heic", "heif", "avif",
-    "ico",
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "tif", "tiff", "heic", "heif", "avif", "ico",
 ];
 const VIDEO_EXTS: &[&str] = &[
     "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "3gp",
@@ -47,7 +46,9 @@ const DOCUMENT_EXTS: &[&str] = &[
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "markdown", "rtf", "odt",
     "ods", "odp", "csv", "json", "xml", "html", "htm", "epub",
 ];
-const ARCHIVE_EXTS: &[&str] = &["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso", "cab"];
+const ARCHIVE_EXTS: &[&str] = &[
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso", "cab",
+];
 
 #[derive(Clone)]
 pub struct SearchOptions {
@@ -183,15 +184,10 @@ impl Filters {
             }
         }
 
-        if !self.exts.is_empty() {
-            if is_dir
-                || !self
-                    .exts
-                    .iter()
-                    .any(|item| item.eq_ignore_ascii_case(ext))
-            {
-                return false;
-            }
+        if !self.exts.is_empty()
+            && (is_dir || !self.exts.iter().any(|item| item.eq_ignore_ascii_case(ext)))
+        {
+            return false;
         }
 
         if let Some(range) = &self.size {
@@ -326,7 +322,7 @@ impl Query {
                 }
                 "ext" => {
                     let mut any = false;
-                    for part in value.split(|c| c == ',' || c == ';') {
+                    for part in value.split([',', ';']) {
                         let ext = part.trim().trim_start_matches('.').to_ascii_lowercase();
                         if !ext.is_empty() {
                             filters.exts.push(ext);
@@ -373,13 +369,7 @@ impl Query {
         &self.matcher.needles
     }
 
-    pub fn filters_match(
-        &self,
-        is_dir: bool,
-        size: u64,
-        mtime_ms: i64,
-        ext: &str,
-    ) -> bool {
+    pub fn filters_match(&self, is_dir: bool, size: u64, mtime_ms: i64, ext: &str) -> bool {
         self.filters.matches(is_dir, size, mtime_ms, ext)
     }
 
@@ -418,60 +408,47 @@ fn contains_ascii_ci(haystack: &str, needle_lower: &str) -> bool {
     false
 }
 
-fn parse_size_filter(value: &str) -> Option<SizeRange> {
-    let value = value.trim().to_ascii_lowercase();
-    if value.is_empty() {
-        return None;
-    }
+enum Comparison {
+    AtLeast,
+    Greater,
+    AtMost,
+    Less,
+    Equal,
+}
 
-    if let Some((left, right)) = value.split_once("..") {
+fn comparison(value: &str) -> (Comparison, &str) {
+    for (prefix, op) in [
+        (">=", Comparison::AtLeast),
+        ("<=", Comparison::AtMost),
+        (">", Comparison::Greater),
+        ("<", Comparison::Less),
+        ("=", Comparison::Equal),
+    ] {
+        if let Some(rest) = value.strip_prefix(prefix) {
+            return (op, rest);
+        }
+    }
+    (Comparison::Equal, value)
+}
+
+fn parse_size_filter(value: &str) -> Option<SizeRange> {
+    let value = value.trim();
+    let (min, max) = if let Some((left, right)) = value.split_once("..") {
         let a = parse_size_value(left)?;
         let b = parse_size_value(right)?;
-        return Some(SizeRange {
-            min: Some(a.min(b)),
-            max: Some(a.max(b)),
-        });
-    }
-
-    if let Some(rest) = value.strip_prefix(">=") {
-        return Some(SizeRange {
-            min: Some(parse_size_value(rest)?),
-            max: None,
-        });
-    }
-    if let Some(rest) = value.strip_prefix('>') {
-        let min = parse_size_value(rest)?;
-        return Some(SizeRange {
-            min: Some(min.saturating_add(1)),
-            max: None,
-        });
-    }
-    if let Some(rest) = value.strip_prefix("<=") {
-        return Some(SizeRange {
-            min: None,
-            max: Some(parse_size_value(rest)?),
-        });
-    }
-    if let Some(rest) = value.strip_prefix('<') {
-        let max = parse_size_value(rest)?;
-        return Some(SizeRange {
-            min: None,
-            max: Some(max.saturating_sub(1)),
-        });
-    }
-    if let Some(rest) = value.strip_prefix('=') {
-        let exact = parse_size_value(rest)?;
-        return Some(SizeRange {
-            min: Some(exact),
-            max: Some(exact),
-        });
-    }
-
-    let exact = parse_size_value(&value)?;
-    Some(SizeRange {
-        min: Some(exact),
-        max: Some(exact),
-    })
+        (Some(a.min(b)), Some(a.max(b)))
+    } else {
+        let (op, rest) = comparison(value);
+        let size = parse_size_value(rest)?;
+        match op {
+            Comparison::AtLeast => (Some(size), None),
+            Comparison::Greater => (Some(size.saturating_add(1)), None),
+            Comparison::AtMost => (None, Some(size)),
+            Comparison::Less => (None, Some(size.saturating_sub(1))),
+            Comparison::Equal => (Some(size), Some(size)),
+        }
+    };
+    Some(SizeRange { min, max })
 }
 
 fn parse_size_value(text: &str) -> Option<u64> {
@@ -480,26 +457,13 @@ fn parse_size_value(text: &str) -> Option<u64> {
         return None;
     }
 
-    let (number, multiplier) = if let Some(rest) = text.strip_suffix("tb") {
-        (rest, 1u64 << 40)
-    } else if let Some(rest) = text.strip_suffix('t') {
-        (rest, 1u64 << 40)
-    } else if let Some(rest) = text.strip_suffix("gb") {
-        (rest, 1u64 << 30)
-    } else if let Some(rest) = text.strip_suffix('g') {
-        (rest, 1u64 << 30)
-    } else if let Some(rest) = text.strip_suffix("mb") {
-        (rest, 1u64 << 20)
-    } else if let Some(rest) = text.strip_suffix('m') {
-        (rest, 1u64 << 20)
-    } else if let Some(rest) = text.strip_suffix("kb") {
-        (rest, 1u64 << 10)
-    } else if let Some(rest) = text.strip_suffix('k') {
-        (rest, 1u64 << 10)
-    } else if let Some(rest) = text.strip_suffix('b') {
-        (rest, 1)
-    } else {
-        (text.as_str(), 1)
+    let unit = text.strip_suffix('b').unwrap_or(&text);
+    let (number, multiplier) = match unit.as_bytes().last() {
+        Some(b't') => (&unit[..unit.len() - 1], 1u64 << 40),
+        Some(b'g') => (&unit[..unit.len() - 1], 1u64 << 30),
+        Some(b'm') => (&unit[..unit.len() - 1], 1u64 << 20),
+        Some(b'k') => (&unit[..unit.len() - 1], 1u64 << 10),
+        _ => (unit, 1),
     };
 
     let value: f64 = number.trim().parse().ok()?;
@@ -563,11 +527,8 @@ fn local_day_start_ms(year: i64, month: i64, day: i64) -> i64 {
 
 /// Parses `YYYY`, `YYYY-MM` or `YYYY-MM-DD` into a half-open local period.
 fn parse_date_period(text: &str) -> Option<(i64, i64)> {
-    let cleaned = text.trim().replace('/', "-").replace('.', "-");
-    let parts: Vec<&str> = cleaned
-        .split('-')
-        .filter(|part| !part.is_empty())
-        .collect();
+    let cleaned = text.trim().replace(['/', '.'], "-");
+    let parts: Vec<&str> = cleaned.split('-').filter(|part| !part.is_empty()).collect();
     if parts.is_empty() || parts.len() > 3 {
         return None;
     }
@@ -607,61 +568,23 @@ fn parse_date_period(text: &str) -> Option<(i64, i64)> {
 
 fn parse_date_filter(value: &str) -> Option<DateRange> {
     let value = value.trim();
-    if value.is_empty() {
-        return None;
-    }
-
-    if let Some((left, right)) = value.split_once("..") {
-        let (from, _) = parse_date_period(left)?;
-        let (_, to) = parse_date_period(right)?;
-        return Some(DateRange {
-            from: Some(from),
-            to: Some(to),
-        });
-    }
-
-    // `>=` / `<=` have to be checked before their single-character forms.
-    if let Some(rest) = value.strip_prefix(">=") {
-        let (from, _) = parse_date_period(rest)?;
-        return Some(DateRange {
-            from: Some(from),
-            to: None,
-        });
-    }
-    if let Some(rest) = value.strip_prefix('>') {
-        let (_, to) = parse_date_period(rest)?;
-        return Some(DateRange {
-            from: Some(to),
-            to: None,
-        });
-    }
-    if let Some(rest) = value.strip_prefix("<=") {
-        let (_, to) = parse_date_period(rest)?;
-        return Some(DateRange {
-            from: None,
-            to: Some(to),
-        });
-    }
-    if let Some(rest) = value.strip_prefix('<') {
-        let (from, _) = parse_date_period(rest)?;
-        return Some(DateRange {
-            from: None,
-            to: Some(from),
-        });
-    }
-    if let Some(rest) = value.strip_prefix('=') {
-        let (from, to) = parse_date_period(rest)?;
-        return Some(DateRange {
-            from: Some(from),
-            to: Some(to),
-        });
-    }
-
-    let (from, to) = parse_date_period(value)?;
-    Some(DateRange {
-        from: Some(from),
-        to: Some(to),
-    })
+    let (from, to) = if let Some((left, right)) = value.split_once("..") {
+        (
+            Some(parse_date_period(left)?.0),
+            Some(parse_date_period(right)?.1),
+        )
+    } else {
+        let (op, rest) = comparison(value);
+        let (start, end) = parse_date_period(rest)?;
+        match op {
+            Comparison::AtLeast => (Some(start), None),
+            Comparison::Greater => (Some(end), None),
+            Comparison::AtMost => (None, Some(end)),
+            Comparison::Less => (None, Some(start)),
+            Comparison::Equal => (Some(start), Some(end)),
+        }
+    };
+    Some(DateRange { from, to })
 }
 
 fn same_directory(left: &str, right: &str) -> bool {
@@ -929,19 +852,20 @@ fn worker(shared: Arc<Shared>, sender: mpsc::Sender<SearchEvent>) {
             for (index, item) in raw.iter().enumerate() {
                 let is_dir = item.is_dir();
                 let hidden = item.is_hidden();
-                if is_dir && !item.is_link() && (!hidden || shared.show_hidden) {
-                    if !SKIP_NAMES
+                if is_dir
+                    && !item.is_link()
+                    && (!hidden || shared.show_hidden)
+                    && !SKIP_NAMES
                         .iter()
                         .any(|skip| item.name.eq_ignore_ascii_case(skip))
+                {
+                    let child = join(&directory, &item.name);
+                    if !shared
+                        .priority
+                        .as_deref()
+                        .is_some_and(|skip| same_directory(&child, skip))
                     {
-                        let child = join(&directory, &item.name);
-                        if !shared
-                            .priority
-                            .as_deref()
-                            .is_some_and(|skip| same_directory(&child, skip))
-                        {
-                            subdirectories.push(child);
-                        }
+                        subdirectories.push(child);
                     }
                 }
                 if hidden && !shared.show_hidden {
@@ -964,9 +888,9 @@ fn worker(shared: Arc<Shared>, sender: mpsc::Sender<SearchEvent>) {
                 let name_hit = shared.query.matcher.matches(&item.name);
                 let path_hit = !name_hit
                     && check_path
-                    && relative_dir.as_deref().is_some_and(|dir| {
-                        shared.query.matcher.matches_path(dir, &item.name)
-                    });
+                    && relative_dir
+                        .as_deref()
+                        .is_some_and(|dir| shared.query.matcher.matches_path(dir, &item.name));
                 if !name_hit && !path_hit {
                     continue;
                 }
@@ -999,25 +923,13 @@ fn worker(shared: Arc<Shared>, sender: mpsc::Sender<SearchEvent>) {
 
                 // A rare match inside a huge directory must not wait for the
                 // next batch or the end of the walk.
-                if index % 512 == 511
-                    && last_flush.elapsed() >= MATCH_FLUSH_INTERVAL
-                {
-                    flush_matches(
-                        &mut batch,
-                        &mut path_batch,
-                        &sender,
-                        &mut last_flush,
-                    );
+                if index % 512 == 511 && last_flush.elapsed() >= MATCH_FLUSH_INTERVAL {
+                    flush_matches(&mut batch, &mut path_batch, &sender, &mut last_flush);
                 }
             }
 
             if last_flush.elapsed() >= MATCH_FLUSH_INTERVAL {
-                flush_matches(
-                    &mut batch,
-                    &mut path_batch,
-                    &sender,
-                    &mut last_flush,
-                );
+                flush_matches(&mut batch, &mut path_batch, &sender, &mut last_flush);
             }
 
             if stopped {

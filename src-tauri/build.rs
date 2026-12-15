@@ -6,8 +6,8 @@ fn main() {
     println!("cargo:rerun-if-changed=oriel-admin.manifest");
 
     if std::env::var("ORIEL_REQUIRE_ADMIN").as_deref() == Ok("1") {
-        let windows =
-            tauri_build::WindowsAttributes::new().app_manifest(include_str!("oriel-admin.manifest"));
+        let windows = tauri_build::WindowsAttributes::new()
+            .app_manifest(include_str!("oriel-admin.manifest"));
         tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
             .expect("failed to run tauri-build");
     } else {

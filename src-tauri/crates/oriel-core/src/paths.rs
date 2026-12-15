@@ -5,7 +5,10 @@ use crate::error::{CoreError, Result};
 
 fn is_drive_absolute(raw: &str) -> bool {
     let bytes = raw.as_bytes();
-    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
 fn is_unc(raw: &str) -> bool {
@@ -73,17 +76,19 @@ pub fn validate_entry_name(input: &str) -> Result<String> {
     if name.is_empty() || name == "." || name == ".." {
         return Err(CoreError::bad_request("INVALID_NAME", "名称不能为空"));
     }
-    if name
-        .chars()
-        .any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20)
-    {
+    if name.chars().any(|c| {
+        matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || (c as u32) < 0x20
+    }) {
         return Err(CoreError::bad_request(
             "INVALID_NAME",
             "名称不能包含 \\ / : * ? \" < > |",
         ));
     }
     if name.ends_with('.') || name.ends_with(' ') {
-        return Err(CoreError::bad_request("INVALID_NAME", "名称不能以空格或句点结尾"));
+        return Err(CoreError::bad_request(
+            "INVALID_NAME",
+            "名称不能以空格或句点结尾",
+        ));
     }
     let stem = name.split('.').next().unwrap_or("").to_ascii_lowercase();
     let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
@@ -92,7 +97,10 @@ pub fn validate_entry_name(input: &str) -> Result<String> {
             && stem.as_bytes()[3].is_ascii_digit()
             && stem.as_bytes()[3] != b'0');
     if reserved {
-        return Err(CoreError::bad_request("INVALID_NAME", "该名称是 Windows 保留名称"));
+        return Err(CoreError::bad_request(
+            "INVALID_NAME",
+            "该名称是 Windows 保留名称",
+        ));
     }
     Ok(name.to_string())
 }
@@ -138,7 +146,8 @@ pub fn is_filesystem_root(target: &str) -> bool {
 }
 
 pub fn is_same_path(a: &str, b: &str) -> bool {
-    a.trim_end_matches('\\').eq_ignore_ascii_case(b.trim_end_matches('\\'))
+    a.trim_end_matches('\\')
+        .eq_ignore_ascii_case(b.trim_end_matches('\\'))
 }
 
 /// True when `parent` equals `child` or contains it.
@@ -184,7 +193,10 @@ pub fn is_protected_directory(target: &str) -> bool {
 
 pub fn assert_safe_to_delete(target: &str) -> Result<()> {
     if is_filesystem_root(target) {
-        return Err(CoreError::forbidden("UNSAFE_OPERATION", "不能删除磁盘根目录"));
+        return Err(CoreError::forbidden(
+            "UNSAFE_OPERATION",
+            "不能删除磁盘根目录",
+        ));
     }
     for guarded in protected_directories() {
         if is_same_path(target, &guarded) {
@@ -209,7 +221,10 @@ pub fn resolve_input(raw: &str) -> Result<String> {
     let mut value = trimmed.to_string();
     if value == "~" {
         value = home.clone();
-    } else if let Some(rest) = value.strip_prefix("~/").or_else(|| value.strip_prefix("~\\")) {
+    } else if let Some(rest) = value
+        .strip_prefix("~/")
+        .or_else(|| value.strip_prefix("~\\"))
+    {
         value = join(&home, rest);
     }
 
@@ -347,7 +362,10 @@ mod tests {
 
     #[test]
     fn normalizes_drive_paths() {
-        assert_eq!(normalize_path(Some("C:/Users//lq/./Desktop/..")).unwrap(), "C:\\Users\\lq");
+        assert_eq!(
+            normalize_path(Some("C:/Users//lq/./Desktop/..")).unwrap(),
+            "C:\\Users\\lq"
+        );
         assert_eq!(normalize_path(Some("c:\\")).unwrap(), "c:\\");
     }
 

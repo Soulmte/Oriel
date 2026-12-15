@@ -159,7 +159,7 @@ function SidebarItem({
         drop.active || nativeDrop
           ? "bg-mac-blue/25 ring-1 ring-inset ring-mac-blue"
           : active
-            ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"
+            ? "accent-wash text-mac-text"
             : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.06]",
       )}
     >
@@ -1037,7 +1037,7 @@ export function Sidebar() {
             collapsed ? "mx-auto size-8 justify-center" : "h-7 w-full gap-2.5 px-2",
             "outline-none focus-visible:ring-2 focus-visible:ring-mac-blue/60",
             route === "settings"
-              ? "bg-mac-blue/[0.14] text-mac-text dark:bg-mac-blue/[0.22]"
+              ? "accent-wash text-mac-text"
               : "text-mac-text hover:bg-black/[0.05] dark:hover:bg-white/[0.06]",
           )}
         >

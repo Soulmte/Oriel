@@ -206,11 +206,11 @@ pub fn enumerate(directory: &str) -> Result<Vec<RawEntry>> {
 
 /// Whether a directory holds at least one entry (`.`/`..` excluded). Stops at
 /// the first child instead of reading the whole directory.
-pub fn has_children(directory: &str) -> bool {
+pub fn has_children(directory: &str) -> std::io::Result<bool> {
     let pattern = join(directory, "*");
     let wide = wide_path(&pattern);
     let mut data = WIN32_FIND_DATAW::default();
-    let Ok(handle) = (unsafe {
+    let handle = match unsafe {
         FindFirstFileExW(
             PCWSTR(wide.as_ptr()),
             FindExInfoBasic,
@@ -219,34 +219,44 @@ pub fn has_children(directory: &str) -> bool {
             None,
             FIND_FIRST_EX_LARGE_FETCH,
         )
-    }) else {
-        return false;
+    } {
+        Ok(handle) => handle,
+        Err(error) if error.code().0 & 0xffff == 2 => return Ok(false),
+        Err(error) => return Err(std::io::Error::from_raw_os_error(error.code().0 & 0xffff)),
     };
     loop {
         let name = name_from_buffer(&data.cFileName);
         if !name.is_empty() && name != "." && name != ".." {
             let _ = unsafe { FindClose(handle) };
-            return true;
+            return Ok(true);
         }
-        if unsafe { FindNextFileW(handle, &mut data) }.is_err() {
-            break;
+        if let Err(error) = unsafe { FindNextFileW(handle, &mut data) } {
+            let _ = unsafe { FindClose(handle) };
+            return if error.code().0 & 0xffff == 18 {
+                Ok(false)
+            } else {
+                Err(std::io::Error::from_raw_os_error(error.code().0 & 0xffff))
+            };
         }
     }
-    let _ = unsafe { FindClose(handle) };
-    false
 }
 
 fn map_find_error(error: windows::core::Error, directory: &str) -> CoreError {
     let code = error.code().0 as u32;
     match code & 0xFFFF {
         2 | 3 => CoreError::not_found(format!("找不到“{directory}”")),
-        5 => CoreError::new(403, "PERMISSION_DENIED", format!("没有权限访问“{directory}”")),
+        5 => CoreError::new(
+            403,
+            "PERMISSION_DENIED",
+            format!("没有权限访问“{directory}”"),
+        ),
         15 => CoreError::new(403, "PERMISSION_DENIED", format!("“{directory}”不可用")),
         _ => CoreError::internal(error.message()),
     }
 }
 
-pub fn read_directory(directory: &str, show_hidden: bool) -> Result<Vec<Entry>> {    let raw = enumerate(directory)?;
+pub fn read_directory(directory: &str, show_hidden: bool) -> Result<Vec<Entry>> {
+    let raw = enumerate(directory)?;
     let mut entries: Vec<Entry> = raw
         .iter()
         .filter(|entry| show_hidden || !entry.is_hidden())
@@ -358,7 +368,10 @@ pub fn read_entries_by_name(directory: &str, names: &[String]) -> Vec<Entry> {
 pub fn list(directory: &str, show_hidden: bool) -> Result<(String, Option<String>, Vec<Entry>)> {
     let entry = stat(directory)?;
     if entry.kind != "directory" {
-        return Err(CoreError::bad_request("NOT_A_DIRECTORY", "该路径不是文件夹"));
+        return Err(CoreError::bad_request(
+            "NOT_A_DIRECTORY",
+            "该路径不是文件夹",
+        ));
     }
     let entries = read_directory(directory, show_hidden)?;
     Ok((

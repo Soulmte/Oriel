@@ -7,8 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{LazyLock, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::LazyLock;
 
 use oriel_core::entry::Entry;
 use oriel_core::paths::{extension_of, file_name_of};
@@ -30,95 +29,75 @@ pub(crate) fn seven_zip(tool: &std::path::Path) -> Command {
     command
 }
 
-static SEVEN_ZIP: LazyLock<Mutex<Option<Option<PathBuf>>>> = LazyLock::new(|| Mutex::new(None));
-static RAR: LazyLock<Mutex<Option<Option<PathBuf>>>> = LazyLock::new(|| Mutex::new(None));
-
-fn find_rar_tool() -> Option<PathBuf> {
-    for candidate in [
-        "C:\\Program Files\\WinRAR\\rar.exe",
-        "C:\\Program Files (x86)\\WinRAR\\rar.exe",
-    ] {
-        if std::path::Path::new(candidate).is_file() {
-            return Some(PathBuf::from(candidate));
-        }
-    }
-    if seven_zip(std::path::Path::new("rar.exe")).arg("/?").output().is_ok() {
-        return Some(PathBuf::from("rar.exe"));
-    }
-    if let Ok(paths) = std::env::var("PATH") {
-        for dir in paths.split(';') {
-            let candidate = PathBuf::from(dir).join("rar.exe");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-fn rar_tool() -> Result<PathBuf, CoreError> {
-    if let Ok(cache) = RAR.lock() {
-        if let Some(cached) = cache.as_ref() {
-            return cached.clone().ok_or_else(missing_rar);
-        }
-    }
-    let found = find_rar_tool();
-    if let Ok(mut cache) = RAR.lock() {
-        *cache = Some(found.clone());
-    }
-    found.ok_or_else(missing_rar)
-}
-
-fn missing_rar() -> CoreError {
-    CoreError::bad_request(
-        "RAR_TOOL_MISSING",
-        "创建或修改 RAR 需要安装 WinRAR，并确保 rar.exe 在 PATH 或 WinRAR 安装目录中",
+static SEVEN_ZIP: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    find_tool(
+        "7z.exe",
+        "i",
+        &[
+            r"C:\Program Files\7-Zip\7z.exe",
+            r"C:\Program Files (x86)\7-Zip\7z.exe",
+            r"D:\7z\7-Zip\7z.exe",
+        ],
     )
-}
+});
+static RAR: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+    find_tool(
+        "rar.exe",
+        "/?",
+        &[
+            r"C:\Program Files\WinRAR\rar.exe",
+            r"C:\Program Files (x86)\WinRAR\rar.exe",
+        ],
+    )
+});
 
-fn find_tool() -> Option<PathBuf> {
-    let candidates = [
-        "C:\\Program Files\\7-Zip\\7z.exe",
-        "C:\\Program Files (x86)\\7-Zip\\7z.exe",
-        "D:\\7z\\7-Zip\\7z.exe",
-    ];
-    for candidate in candidates {
-        if std::path::Path::new(candidate).is_file() {
-            return Some(PathBuf::from(candidate));
-        }
+fn find_tool(name: &str, probe: &str, candidates: &[&str]) -> Option<PathBuf> {
+    if let Some(path) = candidates
+        .iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+    {
+        return Some(path);
     }
-    if seven_zip(std::path::Path::new("7z.exe")).arg("i").output().is_ok() {
-        return Some(PathBuf::from("7z.exe"));
+    if seven_zip(Path::new(name)).arg(probe).output().is_ok() {
+        return Some(PathBuf::from(name));
     }
-    if let Ok(paths) = std::env::var("PATH") {
-        for dir in paths.split(';') {
-            let candidate = PathBuf::from(dir).join("7z.exe");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
 }
 
 pub(crate) fn tool() -> Result<PathBuf, CoreError> {
-    if let Ok(cache) = SEVEN_ZIP.lock() {
-        if let Some(cached) = cache.as_ref() {
-            return cached.clone().ok_or_else(|| missing_tool());
-        }
-    }
-    let found = find_tool();
-    if let Ok(mut cache) = SEVEN_ZIP.lock() {
-        *cache = Some(found.clone());
-    }
-    found.ok_or_else(missing_tool)
+    SEVEN_ZIP.clone().ok_or_else(|| {
+        CoreError::bad_request(
+            "SEVEN_ZIP_MISSING",
+            "未找到 7-Zip，请安装 7-Zip 或把 7z.exe 放到 PATH 中",
+        )
+    })
 }
 
-fn missing_tool() -> CoreError {
-    CoreError::bad_request(
-        "SEVEN_ZIP_MISSING",
-        "未找到 7-Zip，请安装 7-Zip 或把 7z.exe 放到 PATH 中",
-    )
+fn writer(format: &str) -> Result<Command, CoreError> {
+    if format == "rar" {
+        let path = RAR.as_deref().ok_or_else(|| {
+            CoreError::bad_request(
+                "RAR_TOOL_MISSING",
+                "创建或修改 RAR 需要安装 WinRAR，并确保 rar.exe 在 PATH 或 WinRAR 安装目录中",
+            )
+        })?;
+        Ok(seven_zip(path))
+    } else {
+        Ok(seven_zip(&tool()?))
+    }
+}
+
+fn add_command(format: &str) -> Result<Command, CoreError> {
+    let mut command = writer(format)?;
+    if format == "rar" {
+        command.args(["a", "-r", "-y"]);
+    } else {
+        command.args(["a", "-y"]).arg(format!("-t{format}"));
+    }
+    Ok(command)
 }
 
 pub fn is_archive_path(target: &str) -> bool {
@@ -139,7 +118,10 @@ pub fn parse(target: &str) -> Result<Location, CoreError> {
         None => (body, ""),
     };
     if archive.is_empty() || !archive.contains(':') {
-        return Err(CoreError::bad_request("INVALID_ARCHIVE_PATH", "归档路径无效"));
+        return Err(CoreError::bad_request(
+            "INVALID_ARCHIVE_PATH",
+            "归档路径无效",
+        ));
     }
     let inner = raw_inner
         .replace('\\', "/")
@@ -178,7 +160,11 @@ fn parse_slt(output: &str) -> Vec<RawEntry> {
     let mut is_dir = false;
     let mut mtime = 0i64;
 
-    let flush = |path: &mut Option<String>, size: &mut u64, is_dir: &mut bool, mtime: &mut i64, out: &mut Vec<RawEntry>| {
+    let flush = |path: &mut Option<String>,
+                 size: &mut u64,
+                 is_dir: &mut bool,
+                 mtime: &mut i64,
+                 out: &mut Vec<RawEntry>| {
         if let Some(value) = path.take() {
             out.push(RawEntry {
                 path: value,
@@ -193,7 +179,6 @@ fn parse_slt(output: &str) -> Vec<RawEntry> {
     };
 
     for line in output.lines() {
-        let line = line.trim_end();
         if line.is_empty() {
             flush(&mut path, &mut size, &mut is_dir, &mut mtime, &mut entries);
             continue;
@@ -211,10 +196,8 @@ fn parse_slt(output: &str) -> Vec<RawEntry> {
             "Size" => size = value.parse().unwrap_or(0),
             "Modified" => mtime = parse_datetime(value),
             "Folder" => is_dir = value.trim() == "+",
-            "Attributes" => {
-                if value.starts_with('D') {
-                    is_dir = true;
-                }
+            "Attributes" if value.starts_with('D') => {
+                is_dir = true;
             }
             _ => {}
         }
@@ -259,7 +242,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 fn list_raw(archive: &str) -> Result<Vec<RawEntry>, CoreError> {
     let tool = tool()?;
     let output = seven_zip(&tool)
-        .args(["l", "-slt", "-ba", archive])
+        .args(["l", "-slt", "-ba", "-sccUTF-8", archive])
         .output()
         .map_err(|error| CoreError::internal(error.to_string()))?;
     if !output.status.success() {
@@ -268,11 +251,22 @@ fn list_raw(archive: &str) -> Result<Vec<RawEntry>, CoreError> {
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
         ));
     }
-    Ok(parse_slt(&String::from_utf8_lossy(&output.stdout)))
+    Ok(parse_slt(archive_listing(&output.stdout)?))
+}
+
+fn archive_listing(bytes: &[u8]) -> Result<&str, CoreError> {
+    std::str::from_utf8(bytes)
+        .map(|text| text.trim_start_matches('\u{feff}'))
+        .map_err(|_| CoreError::bad_request("ARCHIVE_ENCODING", "无法识别压缩包内的文件名编码"))
 }
 
 fn to_entry(location: &Location, raw: &RawEntry) -> Entry {
-    let name = raw.path.split('\\').last().unwrap_or(&raw.path).to_string();
+    let name = raw
+        .path
+        .split('\\')
+        .next_back()
+        .unwrap_or(&raw.path)
+        .to_string();
     let path = build(&location.archive, &raw.path);
     Entry {
         ext: if raw.is_dir {
@@ -390,7 +384,10 @@ pub fn read_entry(target: &str, limit: u64) -> Result<(Vec<u8>, u64), CoreError>
         .output()
         .map_err(|error| CoreError::internal(error.to_string()))?;
     if !output.status.success() {
-        return Err(CoreError::bad_request("ARCHIVE_UNREADABLE", "无法读取归档中的文件"));
+        return Err(CoreError::bad_request(
+            "ARCHIVE_UNREADABLE",
+            "无法读取归档中的文件",
+        ));
     }
     let size = output.stdout.len() as u64;
     let mut bytes = output.stdout;
@@ -475,7 +472,7 @@ fn password_required(wrong: bool) -> CoreError {
 fn encrypted_entry(archive: &str, password: &str) -> Result<Option<String>, CoreError> {
     let tool = tool()?;
     let mut command = seven_zip(&tool);
-    command.args(["l", "-slt", "-ba"]);
+    command.args(["l", "-slt", "-ba", "-sccUTF-8"]);
     if !password.is_empty() {
         command.arg(format!("-p{password}"));
     }
@@ -497,7 +494,7 @@ fn encrypted_entry(archive: &str, password: &str) -> Result<Option<String>, Core
             text.trim().to_string(),
         ));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = archive_listing(&output.stdout)?.replace("\r\n", "\n");
     for block in stdout.split("\n\n") {
         if !block.lines().any(|line| line.trim() == "Encrypted = +") {
             continue;
@@ -519,7 +516,14 @@ fn encrypted_entry(archive: &str, password: &str) -> Result<Option<String>, Core
 fn verify_password(archive: &str, entry: &str, password: &str) -> Result<(), CoreError> {
     let tool = tool()?;
     let output = seven_zip(&tool)
-        .args(["t", "-bso0", "-bd", &format!("-p{password}"), archive, entry])
+        .args([
+            "t",
+            "-bso0",
+            "-bd",
+            &format!("-p{password}"),
+            archive,
+            entry,
+        ])
         .output()
         .map_err(|error| CoreError::internal(error.to_string()))?;
     if !output.status.success() {
@@ -566,56 +570,34 @@ pub fn create(
     }
 
     let destination = oriel_core::paths::join(target, &with_extension(&name, format));
-    if format == "rar" {
-        let tool = rar_tool()?;
-        let mut command = seven_zip(&tool);
-        command.arg("a").arg("-r").arg("-y");
-        if !password.is_empty() {
-            command.arg(if encrypt_names {
-                format!("-hp{password}")
-            } else {
-                format!("-p{password}")
-            });
-        }
-        command.arg(&destination);
-        for source in sources {
-            command.arg(source);
-        }
-        let output = command
-            .output()
-            .map_err(|error| CoreError::internal(error.to_string()))?;
-        if !output.status.success() && !Path::new(&destination).exists() {
-            return Err(CoreError::bad_request(
-                "ARCHIVE_FAILED",
-                String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            ));
-        }
-    } else {
-        let tool = tool()?;
-        let mut command = seven_zip(&tool);
-        command.arg("a").arg("-y").arg(format!("-t{format}"));
-        if !password.is_empty() {
-            command.arg(format!("-p{password}"));
-            if format == "zip" {
+    let mut command = add_command(format)?;
+    if !password.is_empty() {
+        let flag = if format == "rar" && encrypt_names {
+            "-hp"
+        } else {
+            "-p"
+        };
+        command.arg(format!("{flag}{password}"));
+        match format {
+            "zip" => {
                 command.arg("-mem=AES256");
             }
-            if format == "7z" && encrypt_names {
+            "7z" if encrypt_names => {
                 command.arg("-mhe=on");
             }
+            _ => {}
         }
-        command.arg(&destination);
-        for source in sources {
-            command.arg(source);
-        }
-        let output = command
-            .output()
-            .map_err(|error| CoreError::internal(error.to_string()))?;
-        if !output.status.success() {
-            return Err(CoreError::bad_request(
-                "ARCHIVE_FAILED",
-                String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            ));
-        }
+    }
+    let output = command
+        .arg(&destination)
+        .args(sources)
+        .output()
+        .map_err(|error| CoreError::internal(error.to_string()))?;
+    if !output.status.success() && !(format == "rar" && Path::new(&destination).exists()) {
+        return Err(CoreError::bad_request(
+            "ARCHIVE_FAILED",
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
     }
 
     if !Path::new(&destination).exists() {
@@ -624,10 +606,47 @@ pub fn create(
     Ok(destination)
 }
 
+fn edit_command(archive: &str, password: &str, add: bool) -> Result<Command, CoreError> {
+    let format = extension_of(&file_name_of(archive));
+    let encrypted = encrypted_entry(archive, password)?;
+    if let Some(entry) = encrypted.as_deref() {
+        if password.is_empty() {
+            return Err(password_required(false));
+        }
+        verify_password(archive, entry, password)?;
+    }
+    let mut command = if add {
+        add_command(&format)?
+    } else {
+        let mut command = writer(&format)?;
+        command.args(["d", "-r", "-y"]);
+        command
+    };
+    if encrypted.is_some() {
+        command.arg(format!("-p{password}"));
+    }
+    command.arg(archive);
+    Ok(command)
+}
+
+fn run_edit(command: &mut Command, items: &[String]) -> Result<u32, CoreError> {
+    let output = command
+        .args(items)
+        .output()
+        .map_err(|error| CoreError::internal(error.to_string()))?;
+    if !output.status.success() {
+        return Err(command_failed(&String::from_utf8_lossy(&output.stderr)));
+    }
+    Ok(items.len() as u32)
+}
+
 /// Delete entries addressed by their virtual `archive://…|inner` paths.
 pub fn delete_entries(paths: &[String], password: &str) -> Result<u32, CoreError> {
     if paths.is_empty() {
-        return Err(CoreError::bad_request("INVALID_BODY", "没有选中要删除的归档项目"));
+        return Err(CoreError::bad_request(
+            "INVALID_BODY",
+            "没有选中要删除的归档项目",
+        ));
     }
     let mut grouped: HashMap<String, Vec<String>> = HashMap::new();
     for value in paths {
@@ -646,64 +665,20 @@ pub fn delete_entries(paths: &[String], password: &str) -> Result<u32, CoreError
 
     let mut removed = 0u32;
     for (archive, inners) in grouped {
-        let format = extension_of(&file_name_of(&archive));
-        let probe = encrypted_entry(&archive, password)?;
-        let encrypted = probe.is_some();
-        if let Some(entry) = probe.as_deref() {
-            if password.is_empty() {
-                return Err(password_required(false));
-            }
-            verify_password(&archive, entry, password)?;
-        }
-        if format == "rar" {
-            let tool = rar_tool()?;
-            let mut command = seven_zip(&tool);
-            command.arg("d").arg("-r").arg("-y");
-            if encrypted {
-                command.arg(format!("-p{password}"));
-            }
-            command.arg(&archive);
-            for inner in &inners {
-                command.arg(inner);
-            }
-            let output = command
-                .output()
-                .map_err(|error| CoreError::internal(error.to_string()))?;
-            if !output.status.success() {
-                return Err(command_failed(&String::from_utf8_lossy(&output.stderr)));
-            }
-        } else {
-            let tool = tool()?;
-            let mut command = seven_zip(&tool);
-            command.arg("d").arg("-r").arg("-y");
-            if encrypted {
-                command.arg(format!("-p{password}"));
-            }
-            command.arg(&archive);
-            for inner in &inners {
-                command.arg(inner);
-            }
-            let output = command
-                .output()
-                .map_err(|error| CoreError::internal(error.to_string()))?;
-            if !output.status.success() {
-                return Err(command_failed(&String::from_utf8_lossy(&output.stderr)));
-            }
-        }
-        removed += inners.len() as u32;
+        let mut command = edit_command(&archive, password, false)?;
+        removed += run_edit(&mut command, &inners)?;
     }
     Ok(removed)
 }
 
 fn copy_into_staging(source: &Path, destination: &Path) -> Result<(), CoreError> {
-    let metadata = fs::symlink_metadata(source)
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let metadata =
+        fs::symlink_metadata(source).map_err(|error| CoreError::internal(error.to_string()))?;
     if metadata.file_type().is_symlink() {
         return Ok(());
     }
     if metadata.is_dir() {
-        fs::create_dir_all(destination)
-            .map_err(|error| CoreError::internal(error.to_string()))?;
+        fs::create_dir_all(destination).map_err(|error| CoreError::internal(error.to_string()))?;
         for child in fs::read_dir(source)
             .map_err(|error| CoreError::internal(error.to_string()))?
             .flatten()
@@ -713,12 +688,10 @@ fn copy_into_staging(source: &Path, destination: &Path) -> Result<(), CoreError>
         return Ok(());
     }
     if let Some(parent) = destination.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| CoreError::internal(error.to_string()))?;
+        fs::create_dir_all(parent).map_err(|error| CoreError::internal(error.to_string()))?;
     }
     if fs::hard_link(source, destination).is_err() {
-        fs::copy(source, destination)
-            .map_err(|error| CoreError::internal(error.to_string()))?;
+        fs::copy(source, destination).map_err(|error| CoreError::internal(error.to_string()))?;
     }
     Ok(())
 }
@@ -734,28 +707,13 @@ pub fn add(target: &str, sources: &[String], password: &str) -> Result<u32, Core
     if !Path::new(&archive).exists() {
         return Err(CoreError::not_found("压缩包不存在"));
     }
-    let format = extension_of(&file_name_of(&archive));
-    let probe = encrypted_entry(&archive, password)?;
-    let encrypted = probe.is_some();
-    if let Some(entry) = probe.as_deref() {
-        if password.is_empty() {
-            return Err(password_required(false));
-        }
-        verify_password(&archive, entry, password)?;
-    }
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_millis())
-        .unwrap_or(0);
-    let staging = std::env::temp_dir().join(format!(
-        "oriel-archive-{}-{stamp}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&staging)
-        .map_err(|error| CoreError::internal(error.to_string()))?;
+    let mut command = edit_command(&archive, password, true)?;
+    let stamp = oriel_core::now_millis();
+    let staging =
+        std::env::temp_dir().join(format!("oriel-archive-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(&staging).map_err(|error| CoreError::internal(error.to_string()))?;
 
     let result = (|| -> Result<u32, CoreError> {
-        let mut added = 0u32;
         let mut relative: Vec<String> = Vec::new();
         for source in sources {
             let source_path = Path::new(source);
@@ -770,52 +728,12 @@ pub fn add(target: &str, sources: &[String], password: &str) -> Result<u32, Core
             let destination = staging.join(&rel);
             copy_into_staging(source_path, &destination)?;
             relative.push(rel);
-            added += 1;
         }
         if relative.is_empty() {
             return Err(CoreError::bad_request("INVALID_BODY", "没有可添加的项目"));
         }
 
-        if format == "rar" {
-            let tool = rar_tool()?;
-            let mut command = seven_zip(&tool);
-            command.current_dir(&staging).arg("a").arg("-r").arg("-y");
-            if encrypted {
-                command.arg(format!("-p{password}"));
-            }
-            command.arg(&archive);
-            for item in &relative {
-                command.arg(item);
-            }
-            let output = command
-                .output()
-                .map_err(|error| CoreError::internal(error.to_string()))?;
-            if !output.status.success() {
-                return Err(command_failed(&String::from_utf8_lossy(&output.stderr)));
-            }
-        } else {
-            let tool = tool()?;
-            let mut command = seven_zip(&tool);
-            command
-                .current_dir(&staging)
-                .arg("a")
-                .arg("-y")
-                .arg(format!("-t{format}"));
-            if encrypted {
-                command.arg(format!("-p{password}"));
-            }
-            command.arg(&archive);
-            for item in &relative {
-                command.arg(item);
-            }
-            let output = command
-                .output()
-                .map_err(|error| CoreError::internal(error.to_string()))?;
-            if !output.status.success() {
-                return Err(command_failed(&String::from_utf8_lossy(&output.stderr)));
-            }
-        }
-        Ok(added)
+        run_edit(command.current_dir(&staging), &relative)
     })();
 
     let _ = fs::remove_dir_all(&staging);

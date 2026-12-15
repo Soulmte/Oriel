@@ -5,6 +5,7 @@
 //! registered for device notifications turns the Windows broadcast into a
 //! Tauri event the frontend reacts to immediately.
 
+use oriel_core::wide;
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::OnceLock;
@@ -15,25 +16,20 @@ use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARA
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-    RegisterDeviceNotificationW, TranslateMessage, DEVICE_NOTIFY_WINDOW_HANDLE,
-    DEV_BROADCAST_DEVICEINTERFACE_W, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE,
-    DBT_DEVTYP_DEVICEINTERFACE, DBT_DEVNODES_CHANGED, HWND_MESSAGE, MSG, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_DEVICECHANGE, WNDCLASSW,
+    RegisterDeviceNotificationW, TranslateMessage, DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE,
+    DBT_DEVNODES_CHANGED, DBT_DEVTYP_DEVICEINTERFACE, DEVICE_NOTIFY_WINDOW_HANDLE,
+    DEV_BROADCAST_DEVICEINTERFACE_W, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_DEVICECHANGE, WNDCLASSW,
 };
 
 /// Frontend listener name; the drives/devices lists reload when it fires.
 pub const DRIVES_CHANGED_EVENT: &str = "oriel:drives-changed";
 
 /// GUID_DEVINTERFACE_VOLUME: every mounted volume announces itself here.
-const GUID_DEVINTERFACE_VOLUME: GUID =
-    GUID::from_u128(0x53f5630d_b6bf_11d0_94f2_00a0c91efb8b);
+const GUID_DEVINTERFACE_VOLUME: GUID = GUID::from_u128(0x53f5630d_b6bf_11d0_94f2_00a0c91efb8b);
 
 /// The window procedure has no user data slot here, and the app starts once.
 static APP: OnceLock<AppHandle> = OnceLock::new();
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 pub fn start(app: AppHandle) {
     let _ = APP.set(app);

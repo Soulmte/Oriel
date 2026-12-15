@@ -39,14 +39,14 @@ pub fn list() -> Vec<String> {
         if hdc.is_invalid() {
             return Vec::new();
         }
-        let mut logfont = LOGFONTW {
+        let logfont = LOGFONTW {
             lfCharSet: DEFAULT_CHARSET,
             ..Default::default()
         };
         let callback: FONTENUMPROCW = Some(collect_family);
         EnumFontFamiliesExW(
             hdc,
-            &mut logfont,
+            &logfont,
             callback,
             LPARAM(&mut families as *mut _ as isize),
             0,

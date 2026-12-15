@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { TABS_KEY, useExplorer } from "../store/explorer";
+import { saveTabSession } from "../store/persistence";
+import { useExplorer } from "../store/explorer";
 import { isSecondaryWindow } from "../lib/window";
 
 /**
@@ -19,22 +20,6 @@ export function useTabPersistence(): void {
     // Secondary windows are independent scratch views; never let them replace
     // the tab strip the main window will restore next launch.
     if (isSecondaryWindow()) return;
-    try {
-      if (!restoreTabs || tabs.length === 0) {
-        localStorage.removeItem(TABS_KEY);
-        return;
-      }
-      const active = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
-      localStorage.setItem(
-        TABS_KEY,
-        JSON.stringify({
-          version: 1,
-          activePath: active?.path ?? "",
-          paths: tabs.slice(0, 12).map((tab) => tab.path),
-        }),
-      );
-    } catch {
-      // Storage is best effort.
-    }
+    saveTabSession(restoreTabs ? tabs : [], activeTabId);
   }, [tabs, activeTabId, restoreTabs, tabsReady]);
 }

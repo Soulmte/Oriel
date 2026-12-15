@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { clsx } from "clsx";
 import {
   ChevronDown,
@@ -39,7 +39,12 @@ function TaskRow({ task }: { task: TaskProgressDto }) {
   const cancelTask = useExplorer((state) => state.cancelTask);
 
   const active = task.status === "running" || task.status === "queued" || task.status === "paused";
-  const percent = progressOf(task);
+  const canRetry = (task.status === "failed" || task.status === "cancelled") &&
+    task.kind !== "download" && (!task.items || task.items.some(item =>
+      item.status === "failed" || item.status === "cancelled" || item.status === "pending"));
+  const [expanded, setExpanded] = useState(false);
+  const [limit, setLimit] = useState(50);
+  const percent = task.status === "done" ? 100 : progressOf(task);
   const speed = speeds[task.id] ?? 0;
   const running = Object.values(tasks).filter(
     (item) => item.status === "running" || item.status === "queued",
@@ -148,7 +153,7 @@ function TaskRow({ task }: { task: TaskProgressDto }) {
               <X className="size-3" />
             </button>
           )}
-          {!active && (
+          {canRetry && (
             <button
               type="button"
               aria-label="重试"
@@ -161,6 +166,24 @@ function TaskRow({ task }: { task: TaskProgressDto }) {
           )}
         </span>
       </div>
+      {!!task.items?.length && (
+        <div className="text-xs text-mac-muted">
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "收起" : "查看"}明细 · 成功 {task.created.length} 项 · 跳过 {task.items.filter(item => item.status === "skipped").length} 项
+          </button>
+          {expanded && (
+            <div className="mt-1 max-h-48 overflow-auto">
+              {task.items.slice(0, limit).map((item, index) => (
+                <div key={index} className="break-all py-1">
+                  {{ completed: "成功", skipped: "跳过", failed: "失败", cancelled: "取消", pending: "未执行", review: "需核对" }[item.status]}
+                  {" "}{item.source}{item.destination && ` → ${item.destination}`}
+                </div>
+              ))}
+              {task.items.length > limit && <button onClick={() => setLimit(limit + 50)}>显示更多</button>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -186,7 +209,7 @@ export function OperationsPanel() {
   const finished = list.filter((task) => !["running", "queued", "paused"].includes(task.status));
 
   return (
-    <aside className="animate-fade-in fixed bottom-8 right-3 z-[90] flex w-[360px] flex-col overflow-hidden rounded-[10px] border border-black/10 bg-[#fbfbfd]/95 shadow-[0_18px_50px_rgba(0,0,0,0.28)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#2c2c2e]/95">
+    <aside data-file-shortcuts-disabled className="animate-fade-in fixed bottom-8 right-3 z-[90] flex w-[360px] flex-col overflow-hidden rounded-[10px] border border-black/10 bg-[#fbfbfd]/95 shadow-[0_18px_50px_rgba(0,0,0,0.28)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#2c2c2e]/95">
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-mac-line pl-3 pr-1.5">
         <Loader2 className="size-3.5 text-mac-muted" />
         <span className="text-[12px] font-medium text-mac-text">操作中心</span>
